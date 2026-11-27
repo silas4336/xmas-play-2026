@@ -13,7 +13,8 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET' || u.origin !== location.origin || u.pathname.includes('/survey/')) return;
   e.respondWith(caches.open(VERSION).then(async c => {
     const hit = await c.match(req, { ignoreSearch: true });
-    const net = fetch(req).then(r => { if (r.ok) c.put(req, r.clone()); return r; }).catch(() => hit);
+    // 離線又沒快取時 hit 是 undefined，respondWith(undefined) 會變成看不懂的錯誤；明確回網路錯誤
+    const net = fetch(req).then(r => { if (r.ok) c.put(req, r.clone()); return r; }).catch(() => hit || Response.error());
     return hit || net;
   }));
 });
