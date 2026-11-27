@@ -61,10 +61,10 @@
   @media (min-width: 640px) { .grid2 { grid-template-columns: 1fr 1fr; } .span2 { grid-column: 1 / -1; } }
   .field label.lab { display: block; font-size: .82rem; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
   .req { color: var(--orange); }
-  input[type=text], input[type=password], select {
+  input[type=text], input[type=email], input[type=password], select {
     width: 100%; font: inherit; font-size: 16px; color: var(--ink); background: #fff;
     border: 1px solid #aeb5c6; border-radius: 4px; padding: 9px 11px; outline: none; }
-  input[type=text]:focus, input[type=password]:focus, select:focus { border-color: var(--navy); box-shadow: 0 0 0 1px var(--navy); }
+  input[type=text]:focus, input[type=email]:focus, input[type=password]:focus, select:focus { border-color: var(--navy); box-shadow: 0 0 0 1px var(--navy); }
   .checks { display: grid; grid-template-columns: 1fr; gap: 6px 18px; }
   @media (min-width: 640px) { .checks { grid-template-columns: 1fr 1fr; } }
   .checks label { display: flex; gap: 10px; align-items: center; padding: 6px 0; cursor: pointer; font-size: .95rem; }
@@ -158,9 +158,10 @@
   @media (max-width: 520px) { .logos img { height: 24px; } .logos { gap: 6px 12px; } }
 </style>
 <script type="module">
-  // ===== 後台密碼雜湊（程式碼裡看不到密碼本身）。要換密碼：用 set-password.html 產生新的雜湊貼在這裡 =====
-  // 沒有設定時任何人都無法登入。
-  const PASSWORD_HASH = 'pbkdf2$200000$rM7OE5J3JhCoeRZlbFyXVw==$nqlkOgvmPjjhKi+R945eZZM486bxH+UxDK31J7GYmzA=';
+  // ===== 後台登入：Firebase Email/Password =====
+  // 帳號在 Firebase Console → Authentication 建立；只有 surveyAdmins/{uid} 有文件的帳號才是管理員，
+  // 資料庫規則（firestore.rules）也用同一份名單擋讀取與刪除，所以只改這個頁面繞不過去。
+  const ADMIN_COLLECTION = 'surveyAdmins';
 
   const firebaseConfig = {
     apiKey: "AIzaSyAgTM5iP9AGtKhwlHgrRhhZn0XfHnwLMk0",
@@ -172,8 +173,9 @@
     measurementId: "G-P1YKCL1Y3D"
   };
   const appId = 'multi-intelligences-survey-v1';
-  let initializeApp, getAuth, signInAnonymously, getFirestore, collection, onSnapshot, doc, deleteDoc;
-  let db, user = null, unsub = null, DATA = [], FILTER = '';
+  let initializeApp, getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged;
+  let getFirestore, collection, onSnapshot, doc, deleteDoc, getDoc;
+  let auth, db, user = null, unsub = null, DATA = [], FILTER = '';
   // 下拉篩選目前選的值（空字串＝不篩）、只看重複、排序欄位與方向（-1＝新到舊）
   let SEL = {}, DUP_ONLY = false, SORT = { key: 'time', dir: -1 }, DUP = {};
 
@@ -246,55 +248,94 @@
   ];
 
 
-  // --- 密碼驗證（PBKDF2，程式碼裡只有雜湊，看不到密碼） ---
-  const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
-  async function checkPassword(pw) {
-    const parts = PASSWORD_HASH.split('$');
-    if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
-    const salt = Uint8Array.from(atob(parts[2]), c => c.charCodeAt(0));
-    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
-    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: Number(parts[1]) }, key, 256);
-    return b64(bits) === parts[3];
-  }
+  // --- 登入（Firebase Email/Password；密碼只送到 Firebase，網頁本身不比對） ---
+  const AUTH_MSG = {
+    'auth/invalid-credential': '帳號或密碼錯誤',
+    'auth/wrong-password': '帳號或密碼錯誤',
+    'auth/user-not-found': '帳號或密碼錯誤',
+    'auth/invalid-email': 'Email 格式不正確',
+    'auth/missing-password': '請輸入密碼',
+    'auth/user-disabled': '這個帳號已被停用',
+    'auth/too-many-requests': '嘗試次數太多，請稍後再試',
+    'auth/operation-not-allowed': '後台登入尚未啟用：Firebase 需要先開啟 Email/Password 登入',
+    'auth/network-request-failed': '網路連線失敗，請確認網路後再試'
+  };
+  const authMsg = err => AUTH_MSG[err && err.code] || ('登入失敗：' + ((err && err.message) || err));
 
-  async function connect() {
-    if (db) return;
+  async function loadSdk() {
+    if (auth) return;
     const [appSdk, authSdk, fsSdk] = await Promise.all([
       import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"),
       import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"),
       import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js")
     ]);
-    ({ initializeApp } = appSdk); ({ getAuth, signInAnonymously } = authSdk);
-    ({ getFirestore, collection, onSnapshot, doc, deleteDoc } = fsSdk);
+    ({ initializeApp } = appSdk);
+    ({ getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } = authSdk);
+    ({ getFirestore, collection, onSnapshot, doc, deleteDoc, getDoc } = fsSdk);
     const app = initializeApp(firebaseConfig);
-    const auth = getAuth(app);
+    auth = getAuth(app);
     db = getFirestore(app);
-    const cred = await signInAnonymously(auth);
-    user = cred.user;
+  }
+
+  // 登入的帳號要在管理員名單（surveyAdmins/{uid}）裡；規則只允許讀自己那份，讀不到就不是管理員
+  async function isAdmin(u) {
+    if (!u || u.isAnonymous) return false;
+    try { return (await getDoc(doc(db, ADMIN_COLLECTION, u.uid))).exists(); }
+    catch (err) { if (err.code === 'permission-denied') return false; throw err; }
+  }
+
+  async function enter(u) {
+    if (!(await isAdmin(u))) {
+      await signOut(auth);
+      throw Object.assign(new Error('這個帳號沒有後台權限，請聯絡網站管理員把它加入管理員名單。'), { code: 'not-admin' });
+    }
+    user = u;
+    renderDashboard();
+  }
+
+  async function start() {
+    main.innerHTML = '<p class="empty center" role="status">連線中…</p>';
+    try {
+      await loadSdk();
+      await auth.authStateReady();
+      // 這台瀏覽器之前登入過、也還是管理員，就直接進後台
+      if (auth.currentUser && !auth.currentUser.isAnonymous) { await enter(auth.currentUser); return; }
+      if (auth.currentUser) await signOut(auth);
+    } catch (err) {
+      showError(err.code === 'not-admin' ? err.message : '系統連線失敗，請確認網路後重新整理頁面。');
+    }
+    renderLogin();
   }
 
   function renderLogin() {
     main.innerHTML = `
-      <div class="card fade center" style="max-width:380px;margin:40px auto">
+      <form id="login-form" class="card fade center" style="max-width:380px;margin:40px auto" novalidate>
         <h2 style="border:0">主辦人後台</h2>
-        ${PASSWORD_HASH ? '' : '<p style="color:#d43b3b;font-weight:700">尚未設定後台密碼，請先用 set-password.html 產生雜湊並貼到程式裡。</p>'}
-        <input id="admin-password" type="password" placeholder="輸入管理密碼" autocomplete="current-password" style="margin-bottom:14px">
-        <button id="login-btn" class="btn sm" style="width:100%">登入</button>
-      </div>`;
-    const pw = document.getElementById('admin-password');
-    const login = async () => {
+        <label for="admin-email" style="display:block;text-align:left;font-weight:700;margin-bottom:4px">管理員 Email</label>
+        <input id="admin-email" type="email" inputmode="email" autocomplete="username" required style="margin-bottom:12px">
+        <label for="admin-password" style="display:block;text-align:left;font-weight:700;margin-bottom:4px">密碼</label>
+        <input id="admin-password" type="password" autocomplete="current-password" required style="margin-bottom:14px">
+        <button id="login-btn" type="submit" class="btn sm" style="width:100%">登入</button>
+      </form>`;
+    const form = document.getElementById('login-form');
+    form.onsubmit = async e => {
+      e.preventDefault();
       hideError();
+      const email = document.getElementById('admin-email').value.trim();
+      const pw = document.getElementById('admin-password').value;
+      if (!email || !pw) { showError('請輸入 Email 和密碼'); return; }
       const btn = document.getElementById('login-btn');
       btn.disabled = true; btn.textContent = '驗證中...';
       try {
-        if (!(await checkPassword(pw.value))) { showError('密碼錯誤'); return; }
-        await connect();
-        renderDashboard();
-      } catch (err) { showError('連線失敗：' + (err.message || err)); }
-      finally { btn.disabled = false; btn.textContent = '登入'; }
+        await loadSdk();
+        const cred = await signInWithEmailAndPassword(auth, email, pw);
+        await enter(cred.user);
+      } catch (err) {
+        showError(err.code === 'not-admin' ? err.message : authMsg(err));
+        btn.disabled = false; btn.textContent = '登入';
+      }
     };
-    document.getElementById('login-btn').onclick = login;
-    pw.addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+    document.getElementById('admin-email').focus();
   }
 
   // --- 刪除確認 ---
@@ -389,8 +430,11 @@
         </div>
         <div id="list-container" style="min-height:160px">正在連線至資料庫...</div>
       </div>`;
-    document.getElementById('logout-btn').onclick = () => {
+    document.getElementById('logout-btn').onclick = async () => {
       if (unsub) unsub(); unsub = null; DATA = []; FILTER = ''; SEL = {}; DUP_ONLY = false; SORT = { key: 'time', dir: -1 };
+      user = null;
+      try { await signOut(auth); }
+      catch (err) { showError('登出失敗，請關閉瀏覽器分頁：' + (err.message || err)); }
       renderLogin();
     };
     document.getElementById('export-btn').onclick = exportExcel;
@@ -412,8 +456,11 @@
       DUP = {};
       DATA.forEach(d => { const k = contactKey(d); if (k) DUP[k] = (DUP[k] || 0) + 1; });
       drawStats(); drawFilters(); drawList();
-    }, () => {
-      document.getElementById('list-container').innerHTML = `<p class="empty" style="color:#d43b3b">讀取錯誤，請檢查 Firebase 規則。</p>`;
+    }, err => {
+      const box = document.getElementById('list-container');
+      if (box) box.innerHTML = `<p class="empty" style="color:#d43b3b">${err && err.code === 'permission-denied'
+        ? '沒有讀取權限：這個帳號不在管理員名單，或資料庫規則尚未更新。'
+        : '讀取錯誤：' + esc((err && err.message) || err)}</p>`;
     });
   }
 
@@ -539,7 +586,7 @@
     finally { btn.disabled = false; btn.textContent = '匯出 Excel'; }
   }
 
-  renderLogin();
+  start();
 </script>
 </head>
 <body>

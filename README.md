@@ -14,3 +14,6 @@
 
 ## 部署
 推到 `main` 後由 GitHub Actions 發佈到 GitHub Pages（Settings → Pages → Source 選「GitHub Actions」）。
+
+## 問卷後台
+`/survey/admin/` 用 Firebase Email/Password 登入，管理員名單在 Firestore `surveyAdmins/{uid}`；資料庫權限在 `firestore.rules`（不會被部署到網站，要在 Firebase Console 發布）。設定與上線順序見 `docs/survey-admin-setup.md`。
