@@ -219,7 +219,7 @@ function viewRead() {
   const pr = S.cover && f.length ? myProgress(f).find(p => p.n === n) : null;
   return `
   <div class="rhead" id="rhead">
-    <div class="rrow"><div class="tabs">${[1, 2, 3].map(i => `<a href="#/read/${i}${route.q.role ? '?role=' + route.q.role : ''}" class="${i === n ? 'on' : ''}">第${'一二三'[i - 1]}幕</a>`).join('')}</div>
+    <div class="rrow"><div class="tabs">${[1, 2, 3].map(i => `<a href="#/read/${i}${route.q.role ? '?role=' + encodeURIComponent(route.q.role) : ''}" class="${i === n ? 'on' : ''}">第${'一二三'[i - 1]}幕</a>`).join('')}</div>
       <button class="ibtn" data-do="scenes" aria-label="場景目錄">📑</button><button class="ibtn" data-do="fontsheet" aria-label="字體大小">Aa</button><button class="ibtn" data-do="search" aria-label="搜尋">🔍</button></div>
     <div class="rrow opts">${opts.join('')}</div>
     ${pr && pr.total ? `<div class="rrow" style="font-size:12px;color:var(--muted)"><div class="bar" style="flex:1"><i style="width:${pr.done / pr.total * 100}%"></i></div><span id="progtxt">本幕已背熟 ${pr.done}/${pr.total}</span></div>` : ''}
@@ -298,7 +298,7 @@ function jumpMine(dir) { // 我的下一句／上一句；本幕沒有了就跳�
   if (t !== undefined) return setCursor(t);
   for (let j = n + dir; j >= 1 && j <= 3; j += dir) { // 這一幕沒有了：跳到上／下一幕裡我的台詞
     const m = linesByAct[j].filter(l => isMine(l, f));
-    if (m.length) { location.hash = `#/read/${j}?line=${m[dir > 0 ? 0 : m.length - 1].id}${route.q.role ? '&role=' + route.q.role : ''}`; return toast(`到第${'一二三'[j - 1]}幕`); }
+    if (m.length) { location.hash = `#/read/${j}?line=${m[dir > 0 ? 0 : m.length - 1].id}${route.q.role ? '&role=' + encodeURIComponent(route.q.role) : ''}`; return toast(`到第${'一二三'[j - 1]}幕`); }
   }
   toast(dir > 0 ? '後面沒有你的台詞了' : '前面沒有你的台詞了');
 }
@@ -420,8 +420,10 @@ function openSearch() {
     D.script.acts.forEach(a => linesByAct[a.n].forEach(l => {
       if (out.length < 60 && (l.text.toLowerCase().includes(k) || l.label.toLowerCase().includes(k))) out.push([a.n, l]);
     }));
-    const re = new RegExp(k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-    $('#hits').innerHTML = out.length ? out.map(([n, l]) => `<a class="hit" href="#/read/${n}?line=${l.id}" data-do="close"><small>第${'一二三'[n - 1]}幕・${esc(l.label)}</small>${esc(l.text.slice(0, 80)).replace(re, m => `<mark>${m}</mark>`)}</a>`).join('') : '<p class="muted">找不到。</p>';
+    // 先切開原文再逐段跳脫：直接在跳脫後的字串上找，搜「amp」「lt」會切壞 &amp; 之類的實體，搜「<」「&」又找不到
+    const re = new RegExp('(' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+    const mark = s => s.split(re).map((p, i) => i % 2 ? `<mark>${esc(p)}</mark>` : esc(p)).join('');
+    $('#hits').innerHTML = out.length ? out.map(([n, l]) => `<a class="hit" href="#/read/${n}?line=${l.id}" data-do="close"><small>第${'一二三'[n - 1]}幕・${esc(l.label)}</small>${mark(l.text.slice(0, 80))}</a>`).join('') : '<p class="muted">找不到。</p>';
   };
 }
 
