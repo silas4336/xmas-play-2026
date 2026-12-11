@@ -4,8 +4,14 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      update:
+        description: 畫面是故意改的：重新拍全部基準圖
+        type: boolean
+        default: false
 permissions:
   contents: read
+  actions: read # 下載上一次成功執行拍的基準圖
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
@@ -20,6 +26,20 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  e2e:
+    name: 真瀏覽器檢查（Chrome、WebKit）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: e2e-results, path: test-results/, retention-days: 14 }
+
   visual:
     name: 視覺回歸（手機、平板、電腦）
     runs-on: ubuntu-latest
@@ -29,13 +49,38 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      # 有基準圖就比對；還沒有的畫面先拍下來當基準（不算失敗），從 artifact 下載後放進 tests/visual/__screenshots__/
-      - run: npx playwright test --update-snapshots=missing
+      # 基準圖：同一個分支上一次全部通過的執行拍的；分支第一次跑就用 main 的。都沒有就這次先拍。
+      - name: 下載基準圖
+        if: ${{ !inputs.update }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          last() { gh run list -R "$GITHUB_REPOSITORY" --workflow test.yml --branch "$1" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty'; }
+          id=$(last "$BRANCH"); [ -n "$id" ] || id=$(last main)
+          if [ -n "$id" ] && gh run download "$id" -R "$GITHUB_REPOSITORY" -n visual-baseline -D tests/visual/__screenshots__; then
+            echo "基準圖來自執行 $id：$(find tests/visual/__screenshots__ -name '*.png' | wc -l) 張"
+          else
+            echo "沒有基準圖，這次拍的會當作基準"
+          fi
+      - run: npx playwright test --project=手機 --project=平板 --project=電腦 --update-snapshots=${{ inputs.update && 'all' || 'missing' }}
+      - if: success()
+        uses: actions/upload-artifact@v4
+        with: { name: visual-baseline, path: tests/visual/__screenshots__/, retention-days: 90 }
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: visual-diff, path: test-results/, retention-days: 14 }
+
+  lighthouse:
+    name: Lighthouse（手機、電腦）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:lighthouse
       - if: always()
         uses: actions/upload-artifact@v4
-        with:
-          name: visual-screenshots
-          path: |
-            tests/visual/__screenshots__/
-            test-results/
-          retention-days: 14
+        with: { name: lighthouse-report, path: lighthouse-report/, retention-days: 14 }
