@@ -1,7 +1,9 @@
 // 真瀏覽器測試設定：視覺回歸（tests/visual）和瀏覽器檢查（tests/e2e）。CI 見 .github/workflows/test.yml
 import { defineConfig, devices } from '@playwright/test';
 
-const visual = { testDir: 'tests/visual' };
+// CI 上偶爾冷啟動慢、截圖會跟基準差一截（12/11 手機的「更多」「設定」各一次，重跑就過）。
+// 視覺回歸在 CI 重試一次：真的改壞的畫面兩次都會不一樣，還是會失敗。
+const visual = { testDir: 'tests/visual', retries: process.env.CI ? 1 : 0 };
 const e2e = { testDir: 'tests/e2e' };
 
 export default defineConfig({

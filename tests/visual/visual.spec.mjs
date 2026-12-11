@@ -26,7 +26,10 @@ for (const [name, hash, extra] of PAGES) {
   test(name, async ({ page }) => {
     await page.clock.setFixedTime(NOW);
     await page.addInitScript(s => localStorage.setItem('xmas-play-v1', s), state(extra));
+    // 「更多」頁會依瀏覽器有沒有發出「可安裝」事件，顯示按鈕或文字；測試固定成文字版，截圖才穩定
+    await page.addInitScript(() => window.addEventListener('beforeinstallprompt', e => e.stopImmediatePropagation(), true));
     await page.goto('/' + hash);
+    await page.waitForLoadState('networkidle');
     await page.locator('#nav a').first().waitFor();
     await page.evaluate(() => document.fonts.ready);
     await expect(page).toHaveScreenshot(`${name}.png`, { fullPage: !hash.startsWith('#/read'), animations: 'disabled', maxDiffPixelRatio: 0.01 });
