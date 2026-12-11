@@ -77,8 +77,33 @@ function parseRoute() {
   const name = p[0] || 'home';
   return { name, act: Math.min(3, Math.max(1, +p[1] || S.last.act || 1)), q };
 }
+const TITLES = { home: '首頁', read: '劇本', roles: '角色', schedule: '排練行程', more: '更多', crew: '劇組分工', settings: '設定', cards: '閃卡練習', print: '列印台詞本', help: '使用說明' };
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const smooth = () => (reduceMotion() ? 'auto' : 'smooth');
+// 重繪後找回「同一個」按鈕，讓鍵盤使用者的焦點不會掉回頁面最上面
+const FOCUS_KEYS = ['opt', 'do', 'chk', 'fgt', 'note', 'role', 'nav', 'tts', 'fc', 'cset', 'ttsset', 'sg', 'prep', 'cards'];
+function focusKey(el) {
+  if (!el || el === document.body) return null;
+  for (const k of FOCUS_KEYS) if (el.dataset && el.dataset[k] !== undefined) {
+    const attr = 'data-' + k.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
+    let sel = `[${attr}="${CSS.escape(el.dataset[k])}"]`;
+    if (el.dataset.v !== undefined) sel += `[data-v="${CSS.escape(el.dataset.v)}"]`;
+    return sel;
+  }
+  if (el.id) return '#' + CSS.escape(el.id);
+  return null;
+}
+function refocus(sel, root = document) { if (!sel) return; const el = $(sel, root); if (el && !el.closest('[hidden],[inert]')) el.focus({ preventScroll: true }); }
+let lastPath = null;
 function render() {
+  const prevFocus = $('#overlay').hidden ? focusKey(document.activeElement) : null; // 對話框開著時焦點歸對話框管
   route = parseRoute();
+  const path = route.name + (route.name === 'read' ? '/' + route.act : '');
+  const moved = lastPath !== null && path !== lastPath;
+  lastPath = path;
+  if (moved && !$('#overlay').hidden && !$('#tourtrack')) { // 按返回鍵換頁時，把還開著的選單收起來
+    $('#overlay').hidden = true; $('#overlay').innerHTML = ''; $('#app').inert = false; $('#nav').inert = false; opener = null;
+  }
   wake(false);
   ttsStop();
   window.onscroll = null;
@@ -87,9 +112,13 @@ function render() {
   app.className = route.name === 'read' ? 'read-wide' : route.name;
   app.innerHTML = view();
   const tab = ['crew', 'settings', 'print', 'help', 'roles'].includes(route.name) ? 'more' : route.name === 'cards' ? 'home' : route.name;
-  $('#nav').innerHTML = '<span class="brand">🎭 聖誕劇劇本</span>' + NAV.map(([k, t, ic, href]) => `<a href="${href}" class="${k === tab ? 'on' : ''}"><svg viewBox="0 0 24 24">${ICONS[ic]}</svg>${t}</a>`).join('');
+  $('#nav').innerHTML = '<span class="brand" aria-hidden="true">🎭 聖誕劇劇本</span>' + NAV.map(([k, t, ic, href]) => `<a href="${href}" class="${k === tab ? 'on' : ''}"${k === tab ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[ic]}</svg>${t}</a>`).join('');
+  document.title = `${TITLES[route.name] || TITLES.home}｜2026 聖誕劇劇本`;
   if (route.name === 'read') afterRead();
   else window.scrollTo(0, 0);
+  // 換頁：焦點移到新頁面的開頭（螢幕閱讀器會念出新頁面）；同一頁重繪：焦點留在原來的按鈕
+  if (moved && $('#overlay').hidden) { const h = $('#app h1') || $('#app'); h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); }
+  else refocus(prevFocus, $('#app'));
   maybeTip();
 }
 
@@ -100,6 +129,7 @@ const roleName = id => (roleById[id] || {}).name || id;
 const myNames = () => S.roles.map(roleName);
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 1800); }
 const WEEK = '日一二三四五六';
+const actsLabel = acts => (acts.length === 3 ? '全劇' : acts.length ? acts.map(n => `第${'一二三'[n - 1]}幕`).join('、') : '全員讀本');
 const evDate = e => new Date(`${e.date}T${e.time}:00`);
 const dayDiff = (a, b) => Math.round((new Date(a.getFullYear(), a.getMonth(), a.getDate()) - new Date(b.getFullYear(), b.getMonth(), b.getDate())) / 864e5);
 function actsOfRoles(f) { // 這些角色有戲的幕
@@ -121,7 +151,7 @@ function viewHome() {
   if (next) {
     const dd = dayDiff(evDate(next), now);
     const cnt = dd === 0 ? '就是今天！' : dd === 1 ? '明天' : `${dd} 天後`;
-    const involved = next.acts.length ? next.acts.map(n => `第${'一二三'[n - 1]}幕`).join('、') : '全員讀本';
+    const involved = actsLabel(next.acts);
     const mine = !S.roles.length || !next.acts.length ? '' : next.acts.some(a => my.includes(a)) ? '<span class="chip gold">本場有你的戲</span>' : '<span class="chip">本場沒有你的戲（依幕次推算）</span>';
     nextHtml = `<div class="next-date">${+next.date.slice(5, 7)}/${+next.date.slice(8)}<small>週${WEEK[evDate(next).getDay()]} ${next.time}</small></div>
       <p style="margin:6px 0"><b>${esc(next.title)}</b> <span class="count">· ${cnt}</span></p>
@@ -166,9 +196,9 @@ function lineHtml(it, o) {
   const covered = o.mine && S.cover && inPractice(it.id);
   const cls = ['line', o.mine && 'mine', it.spot && 'spot', o.cue && 'cue', o.mine && S.cover && 'memo', o.mine && S.mastered[it.id] && 'mastered', S.flags[it.id] && 'flag'].filter(Boolean).join(' ');
   return `<div class="${cls}" data-id="${it.id}"${o.mine ? ' data-mine="1"' : ''}>
-    <div class="who" style="--h:${hue}">${esc(it.label)}<button class="nb${S.notes[it.id] || S.flags[it.id] ? ' on' : ''}" data-note="${it.id}" aria-label="筆記">${S.flags[it.id] ? '⚠' : S.notes[it.id] ? '📝' : '✎'}</button></div>
-    <div class="say${covered ? ' covered' + (revealed.has(it.id) ? ' revealed' : '') : ''}">${it.dir ? `<span class="dir">（${esc(it.dir)}）</span>` : ''}<span class="real">${fmtText(it.text)}</span>${covered ? `<span class="hintt">${hintText(it.text)}</span>` : ''}${S.notes[it.id] ? `<div class="note-box">📝 ${esc(S.notes[it.id])}</div>` : ''}</div>
-    ${o.mine && S.cover ? `<div class="chkrow"><button class="fgt" data-fgt="${it.id}" aria-label="這句忘了">✗ 忘了</button><button class="chk${S.mastered[it.id] ? ' on' : ''}" data-chk="${it.id}" aria-label="標記背熟了">✓ 背熟</button></div>` : ''}
+    <div class="who" style="--h:${hue}">${esc(it.label)}<button class="nb${S.notes[it.id] || S.flags[it.id] ? ' on' : ''}" data-note="${it.id}" aria-label="${esc(it.label)}這句的筆記${S.flags[it.id] ? '（常忘）' : S.notes[it.id] ? '（有筆記）' : ''}">${S.flags[it.id] ? '⚠' : S.notes[it.id] ? '📝' : '✎'}</button></div>
+    <div class="say${covered ? ' covered' + (revealed.has(it.id) ? ' revealed' : '') : ''}"${covered ? ` role="button" tabindex="0" aria-expanded="${revealed.has(it.id)}" aria-label="${revealed.has(it.id) ? '台詞已顯示，按一下再遮住' : '台詞已遮住，按一下顯示'}"` : ''}>${it.dir ? `<span class="dir">（${esc(it.dir)}）</span>` : ''}<span class="real">${fmtText(it.text)}</span>${covered ? `<span class="hintt">${hintText(it.text)}</span>` : ''}${S.notes[it.id] ? `<div class="note-box">📝 ${esc(S.notes[it.id])}</div>` : ''}</div>
+    ${o.mine && S.cover ? `<div class="chkrow"><button class="fgt" data-fgt="${it.id}">✗ 忘了</button><button class="chk${S.mastered[it.id] ? ' on' : ''}" data-chk="${it.id}" aria-pressed="${!!S.mastered[it.id]}">✓ 背熟</button></div>` : ''}
   </div>`;
 }
 
@@ -198,7 +228,7 @@ function viewRead() {
     gap = false;
     if (it.t === 'scene') {
       const sc = it.sc, nk = 'scene:' + sc.id, mc = f.length ? sc.items.filter(x => isMine(x, f)).length : 0;
-      html += `<div class="scene" id="${sc.id}"><div class="sc-top"><b>場景 ${sc.no}${sc.title ? '・' + esc(sc.title) : ''}</b><button class="nb${S.notes[nk] ? ' on' : ''}" data-note="${nk}" aria-label="場景筆記">${S.notes[nk] ? '📝' : '✎'}</button></div>
+      html += `<div class="scene" id="${sc.id}"><div class="sc-top"><b>場景 ${sc.no}${sc.title ? '・' + esc(sc.title) : ''}</b><button class="nb${S.notes[nk] ? ' on' : ''}" data-note="${nk}" aria-label="場景 ${sc.no} 的筆記${S.notes[nk] ? '（有筆記）' : ''}">${S.notes[nk] ? '📝' : '✎'}</button></div>
         ${sc.desc ? `<div class="desc">${esc(sc.desc)}</div>` : ''}${f.length ? `<div class="chips" style="margin-top:6px">${mc ? `<span class="chip gold">你有 ${mc} 句</span>` : '<span class="chip">這場沒有你的戲</span>'}</div>` : ''}
         ${S.notes[nk] ? `<div class="note-box">📝 ${esc(S.notes[nk])}</div>` : ''}</div>`;
     }
@@ -208,27 +238,28 @@ function viewRead() {
   const roleBanner = route.q.role ? `<div class="banner">正在看「${esc(roleName(route.q.role))}」的台詞。<a href="#/read/${n}">回到我的角色</a></div>` : '';
   const noRole = !f.length ? `<div class="banner">還沒選擇角色，所以沒辦法標出你的台詞。<button class="btn small" data-do="pick">選擇角色</button></div>` : '';
   const opts = [];
-  if (f.length && !route.q.role) opts.push(`<button class="opt mine" data-do="pick">👤 ${esc(f.map(roleName).join('、'))}</button>`);
-  opts.push(`<button class="opt${S.onlyMine ? ' on' : ''}" data-opt="onlyMine">只看我的台詞</button>`);
-  opts.push(`<button class="opt${S.cover ? ' on' : ''}" data-opt="cover">遮住我的台詞（背台詞用）</button>`);
-  opts.push('<button class="opt" data-do="opts">⋯ 更多</button>');
-  const toc = `<div class="side-toc"><div class="roles-h">場景目錄</div>${D.script.acts.map(a => `<div class="toc-act">第${'一二三'[a.n - 1]}幕</div>` + a.scenes.map(sc => {
+  if (f.length && !route.q.role) opts.push(`<button class="opt mine" data-do="pick" aria-label="我的角色：${esc(f.map(roleName).join('、'))}，按一下修改">👤 ${esc(f.map(roleName).join('、'))}</button>`);
+  opts.push(`<button class="opt${S.onlyMine ? ' on' : ''}" data-opt="onlyMine" aria-pressed="${!!S.onlyMine}">只看我的台詞</button>`);
+  opts.push(`<button class="opt${S.cover ? ' on' : ''}" data-opt="cover" aria-pressed="${!!S.cover}">遮住我的台詞（背台詞用）</button>`);
+  opts.push('<button class="opt" data-do="opts" aria-haspopup="dialog">⋯ 更多</button>');
+  const toc = `<nav class="side-toc" aria-label="場景目錄"><div class="roles-h" aria-hidden="true">場景目錄</div>${D.script.acts.map(a => `<div class="toc-act">第${'一二三'[a.n - 1]}幕</div>` + a.scenes.map(sc => {
     const mc = f.length ? sc.items.filter(i => isMine(i, f)).length : 0;
-    return `<button class="toc2${a.n === n ? ' here' : ''}" data-sg="${a.n}:${sc.id}" data-scid="${sc.id}"><span>${sc.no}．${esc(sc.title)}</span>${mc ? `<span class="chip gold">${mc}</span>` : ''}</button>`;
-  }).join('')).join('')}</div>`;
+    return `<button class="toc2${a.n === n ? ' here' : ''}" data-sg="${a.n}:${sc.id}" data-scid="${sc.id}"><span>${sc.no}．${esc(sc.title)}</span>${mc ? `<span class="chip gold"><span class="sr-only">你有 </span>${mc}<span class="sr-only"> 句</span></span>` : ''}</button>`;
+  }).join('')).join('')}</nav>`;
   const pr = S.cover && f.length ? myProgress(f).find(p => p.n === n) : null;
   return `
+  <h1 class="sr-only">劇本・第${'一二三'[n - 1]}幕</h1>
   <div class="rhead" id="rhead">
-    <div class="rrow"><div class="tabs">${[1, 2, 3].map(i => `<a href="#/read/${i}${route.q.role ? '?role=' + encodeURIComponent(route.q.role) : ''}" class="${i === n ? 'on' : ''}">第${'一二三'[i - 1]}幕</a>`).join('')}</div>
-      <button class="ibtn" data-do="scenes" aria-label="場景目錄">📑</button><button class="ibtn" data-do="fontsheet" aria-label="字體大小">Aa</button><button class="ibtn" data-do="search" aria-label="搜尋">🔍</button></div>
+    <div class="rrow"><div class="tabs" role="group" aria-label="切換幕次">${[1, 2, 3].map(i => `<a href="#/read/${i}${route.q.role ? '?role=' + encodeURIComponent(route.q.role) : ''}" class="${i === n ? 'on' : ''}"${i === n ? ' aria-current="page"' : ''}>第${'一二三'[i - 1]}幕</a>`).join('')}</div>
+      <button class="ibtn" data-do="scenes" aria-label="場景目錄" aria-haspopup="dialog">📑</button><button class="ibtn" data-do="fontsheet" aria-label="字體大小" aria-haspopup="dialog">Aa</button><button class="ibtn" data-do="search" aria-label="搜尋" aria-haspopup="dialog">🔍</button></div>
     <div class="rrow opts">${opts.join('')}</div>
     ${pr && pr.total ? `<div class="rrow" style="font-size:12px;color:var(--muted)"><div class="bar" style="flex:1"><i style="width:${pr.done / pr.total * 100}%"></i></div><span id="progtxt">本幕已背熟 ${pr.done}/${pr.total}</span></div>` : ''}
     ${toc}
   </div>
   ${roleBanner}${noRole}
   <div class="script" id="script">${html || '<p class="muted">這一幕沒有符合的台詞。</p>'}</div>
-  <div class="dock"><div class="irow"><div class="info" id="info"></div>${hasTTS ? `<button class="tts" id="spd" data-tts="speed" aria-label="朗讀速度">${S.tts.rate}×</button><button class="tts" data-tts="set" aria-label="朗讀設定">⚙</button>` : ''}</div>
-    <div class="pad four"><button data-nav="prev">◀ 上一句</button><button data-nav="next">下一句 ▶</button>${f.length ? '<button data-nav="mnext">我的下一句</button>' : ''}${hasTTS ? '<button class="main" id="ttsbtn" data-tts="toggle">🔊 朗讀</button>' : ''}</div></div>`;
+  <div class="dock" role="region" aria-label="移動與朗讀"><div class="irow"><div class="info" id="info" role="status"></div>${hasTTS ? `<button class="tts" id="spd" data-tts="speed" aria-label="朗讀速度 ${S.tts.rate} 倍，按一下切換">${S.tts.rate}×</button><button class="tts" data-tts="set" aria-label="朗讀設定" aria-haspopup="dialog">⚙</button>` : ''}</div>
+    <div class="pad four"><button data-nav="prev">◀ 上一句</button><button data-nav="next">下一句 ▶</button>${f.length ? '<button data-nav="mnext">我的下一句</button>' : ''}${hasTTS ? '<button class="main" id="ttsbtn" data-tts="toggle" aria-pressed="false">🔊 朗讀</button>' : ''}</div></div>`;
 }
 
 function afterRead() {
@@ -279,7 +310,7 @@ function setCursor(i, scroll = true, quiet = false) {
   if (!els.length) return;
   cur = Math.min(els.length - 1, Math.max(0, i)); curOn = true;
   els.forEach((e, k) => e.classList.toggle('cursor', k === cur));
-  if (scroll) els[cur].scrollIntoView({ block: 'center', behavior: quiet ? 'auto' : 'smooth' });
+  if (scroll) els[cur].scrollIntoView({ block: 'center', behavior: quiet ? 'auto' : smooth() });
   S.last = { act: route.act, line: els[cur].dataset.id }; save();
   if (playing && !ttsInternal) restartTts();
   markTocCur(); updateInfo();
@@ -311,9 +342,9 @@ function viewRoles() {
     return `<div class="card role"><div class="top"><h3>${esc(r.name)}</h3>${sel ? '<span class="chip gold">我的角色</span>' : ''}</div>
       <p>${esc(r.desc)}</p><div class="chips" style="margin-bottom:10px"><span class="chip">${per || '無台詞'}</span></div>
       <details class="rn"${S.roleNotes[r.id] ? ' open' : ''}><summary>角色小傳／筆記${S.roleNotes[r.id] ? ' 📝' : ''}</summary>
-        <textarea data-rn="${r.id}" rows="4" placeholder="寫下這個角色的背景、個性、和其他人的關係…（只存在你的手機）">${esc(S.roleNotes[r.id] || '')}</textarea></details>
-      <div class="btn-row"><button class="btn small${sel ? '' : ' primary'}" data-role="${r.id}">${sel ? '取消我的角色' : '設為我的角色'}</button>
-      ${per ? `<a class="btn small" style="text-decoration:none;display:inline-flex;align-items:center" href="#/read/${first}?role=${r.id}">看他的台詞</a>` : ''}</div></div>`;
+        <textarea data-rn="${r.id}" rows="4" aria-label="${esc(r.name)}的角色小傳／筆記" placeholder="寫下這個角色的背景、個性、和其他人的關係…（只存在你的手機）">${esc(S.roleNotes[r.id] || '')}</textarea></details>
+      <div class="btn-row"><button class="btn small${sel ? '' : ' primary'}" data-role="${r.id}" aria-label="${sel ? '取消' : '設為'}我的角色：${esc(r.name)}">${sel ? '取消我的角色' : '設為我的角色'}</button>
+      ${per ? `<a class="btn small" style="text-decoration:none;display:inline-flex;align-items:center" href="#/read/${first}?role=${r.id}" aria-label="看${esc(r.name)}的台詞">看他的台詞</a>` : ''}</div></div>`;
   };
   const g = k => D.script.roles.filter(r => r.group === k && r.id !== 'video').map(card).join('');
   return `<h1 class="page-title">角色</h1><p class="muted" style="margin:0">可以複選（例如一人分飾兩角）。</p>
@@ -344,7 +375,7 @@ function viewSchedule() {
     const m = `${d.getMonth() + 1} 月`;
     if (m !== lastM) { html += `<div class="month">${m}</div>`; lastM = m; }
     const today = dayDiff(d, now) === 0;
-    const acts = e.acts.length === 3 ? '全劇' : e.acts.length ? e.acts.map(n => `第${'一二三'[n - 1]}幕`).join('、') : '全員讀本';
+    const acts = actsLabel(e.acts);
     const mine = S.roles.length && e.acts.length && e.acts.length < 3 ? (e.acts.some(a => my.includes(a)) ? '<span class="chip gold">有你的戲</span>' : '<span class="chip">沒有你的戲</span>') : '';
     const kind = { show: '<span class="chip red">正式演出</span>', dress: '<span class="chip red">彩排／總彩</span>' }[e.kind] || '';
     html += `<div class="card ev${past ? ' past' : ''}${today ? ' today' : ''}"><div class="d"><b>${d.getDate()}</b><span>週${WEEK[d.getDay()]}</span></div>
@@ -393,29 +424,68 @@ function viewCrew() {
     <a href="#/more">‹ 返回</a>`;
 }
 function viewSettings() {
-  const sw = (k, on) => `<button class="switch${on ? ' on' : ''}" data-opt="${k}" role="switch" aria-checked="${on}"></button>`;
+  const sw = (k, on, id) => `<button class="switch${on ? ' on' : ''}" data-opt="${k}" role="switch" aria-checked="${!!on}" aria-labelledby="${id}"></button>`;
   return `<h1 class="page-title">設定</h1><div class="card">
-    <div class="set"><span>字體大小</span><input type="range" min="14" max="32" value="${S.font}" data-set="font"></div>
-    <div class="set"><span>外觀</span><select data-set="theme">${[['auto', '跟隨系統'], ['light', '淺色'], ['dark', '深色']].map(([v, t]) => `<option value="${v}"${S.theme === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
-    <div class="set"><span>彩排時螢幕保持亮著</span>${sw('keepAwake', S.keepAwake)}</div>
-    <div class="set"><span>輪到我時震動提示（Android）</span>${sw('haptic', S.haptic)}</div>
+    <div class="set"><label for="set-font">字體大小</label><input type="range" id="set-font" min="14" max="32" value="${S.font}" data-set="font" aria-valuetext="${S.font} 像素"></div>
+    <div class="set"><label for="set-theme">外觀</label><select id="set-theme" data-set="theme">${[['auto', '跟隨系統'], ['light', '淺色'], ['dark', '深色']].map(([v, t]) => `<option value="${v}"${S.theme === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div class="set"><span id="lbl-keepAwake">彩排時螢幕保持亮著</span>${sw('keepAwake', S.keepAwake, 'lbl-keepAwake')}</div>
+    <div class="set"><span id="lbl-haptic">輪到我時震動提示（Android）</span>${sw('haptic', S.haptic, 'lbl-haptic')}</div>
     ${hasTTS ? '<div class="set"><span>語音朗讀（對詞）</span><button class="btn small" data-tts="set">設定</button></div>' : ''}</div>
     <div class="card"><h3>備份</h3><p class="muted" style="margin:0 0 10px;font-size:14px">角色、背誦進度和筆記只存在這支手機。換手機前先匯出，再到新手機匯入。</p>
       <div class="btn-row"><button class="btn small" data-do="export">匯出備份</button><button class="btn small" data-do="import">匯入備份</button></div>
-      <input type="file" id="importfile" accept="application/json,.json" hidden></div>
+      <input type="file" id="importfile" accept="application/json,.json" hidden aria-label="選擇備份檔"></div>
     <div class="card"><div class="set"><span>已背熟 ${Object.keys(S.mastered).length} 句</span><button class="btn small" data-do="resetMastered">重設背誦進度</button></div></div>
     <a href="#/more">‹ 返回</a>`;
 }
 
 /* ---------- 疊層：選單、搜尋 ---------- */
-function showSheet(html) { const o = $('#overlay'); o.innerHTML = `<div class="sheet">${html}</div>`; o.hidden = false; }
-function closeSheet() { $('#overlay').hidden = true; $('#overlay').innerHTML = ''; }
+/* 對話框：開的時候把焦點移進去、Tab 不會跑到後面的頁面、Esc 關閉、關掉後焦點回到原本的按鈕 */
+let opener = null;
+const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select,textarea,[tabindex]:not([tabindex="-1"])';
+function openDialog(html, label) {
+  const o = $('#overlay');
+  if (o.hidden) opener = focusKey(document.activeElement) || (document.activeElement && document.activeElement.id ? '#' + document.activeElement.id : null);
+  o.innerHTML = html; o.hidden = false;
+  const dlg = o.firstElementChild;
+  dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true');
+  const h = $('h2', dlg);
+  if (label) dlg.setAttribute('aria-label', label);
+  else if (h) { h.id = h.id || 'dlg-title'; dlg.setAttribute('aria-labelledby', h.id); }
+  $('#app').inert = true; $('#nav').inert = true;
+  const tip = $('.tip'); if (tip) tip.remove();
+  return dlg;
+}
+function showSheet(html) {
+  const o = $('#overlay'), keep = !o.hidden && o.contains(document.activeElement) && focusKey(document.activeElement); // 對話框內重畫（例如切換開關）時焦點留在原處
+  const dlg = openDialog(`<div class="sheet">${html}</div>`);
+  if (keep && $(keep, dlg)) refocus(keep, dlg);
+  else { const h = $('h2', dlg); if (h && !h.classList.contains('sr-only')) { h.setAttribute('tabindex', '-1'); h.focus(); } else { const f = $(FOCUSABLE, dlg); if (f) f.focus(); } }
+}
+function closeSheet() {
+  const o = $('#overlay');
+  if (o.hidden) return;
+  o.hidden = true; o.innerHTML = '';
+  $('#app').inert = false; $('#nav').inert = false;
+  const back = opener; opener = null;
+  if (back && $(back, $('#app'))) refocus(back, $('#app')); else if (back && $(back)) refocus(back); else { const h = $('#app h1') || $('#app'); h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); }
+}
+document.addEventListener('keydown', e => {
+  const o = $('#overlay'); if (o.hidden) return;
+  if (e.key === 'Escape') { e.preventDefault(); if ($('#tourtrack')) tourAct('skip'); else closeSheet(); return; }
+  if (e.key !== 'Tab') return;
+  const items = $$(FOCUSABLE, o).filter(el => !el.closest('[inert]') && el.offsetParent !== null || el === document.activeElement);
+  if (!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  if (e.shiftKey && (document.activeElement === first || !o.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && (document.activeElement === last || !o.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+});
 function openSearch() {
-  showSheet('<input type="search" id="q" placeholder="搜尋台詞、角色…" autocomplete="off"><div id="hits" style="margin-top:8px"></div>');
+  showSheet('<h2 class="sr-only">搜尋</h2><input type="search" id="q" placeholder="搜尋台詞、角色…" aria-label="搜尋台詞、角色" autocomplete="off" enterkeyhint="search"><p class="sr-only" id="hitcount" role="status"></p><div id="hits" style="margin-top:8px"></div>');
   const q = $('#q'); q.focus();
+  q.onkeydown = e => { if (e.key === 'Enter') { const h = $('#hits .hit'); if (h) { e.preventDefault(); h.click(); } } };
   q.oninput = () => {
     const k = q.value.trim().toLowerCase();
-    if (!k) { $('#hits').innerHTML = ''; return; }
+    if (!k) { $('#hits').innerHTML = ''; $('#hitcount').textContent = ''; return; }
     const out = [];
     D.script.acts.forEach(a => linesByAct[a.n].forEach(l => {
       if (out.length < 60 && (l.text.toLowerCase().includes(k) || l.label.toLowerCase().includes(k))) out.push([a.n, l]);
@@ -423,6 +493,7 @@ function openSearch() {
     // 先切開原文再逐段跳脫：直接在跳脫後的字串上找，搜「amp」「lt」會切壞 &amp; 之類的實體，搜「<」「&」又找不到
     const re = new RegExp('(' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
     const mark = s => s.split(re).map((p, i) => i % 2 ? `<mark>${esc(p)}</mark>` : esc(p)).join('');
+    $('#hitcount').textContent = out.length ? `找到 ${out.length >= 60 ? '60 筆以上' : out.length + ' 筆'}` : '找不到';
     $('#hits').innerHTML = out.length ? out.map(([n, l]) => `<a class="hit" href="#/read/${n}?line=${l.id}" data-do="close"><small>第${'一二三'[n - 1]}幕・${esc(l.label)}</small>${mark(l.text.slice(0, 80))}</a>`).join('') : '<p class="muted">找不到。</p>';
   };
 }
@@ -457,7 +528,7 @@ function utter(text, rid, opt = {}) {
 }
 const wait = ms => new Promise(res => { const t = setTimeout(res, ms); ttsCancel = () => { clearTimeout(t); res(); }; });
 const effMine = () => (S.cover && S.tts.mine === 'read' ? 'auto' : S.tts.mine); // 遮住台詞時，輪到我就等我念
-function ttsUI() { const b = $('#ttsbtn'); if (b) { b.textContent = playing ? '⏸ 暫停' : '🔊 朗讀'; b.classList.toggle('on', playing); } }
+function ttsUI() { const b = $('#ttsbtn'); if (b) { b.textContent = playing ? '⏸ 暫停' : '🔊 朗讀'; b.classList.toggle('on', playing); b.setAttribute('aria-pressed', playing); } }
 function ttsStart() {
   if (!hasTTS) return toast('這個瀏覽器不支援朗讀');
   if (route.name !== 'read') return;
@@ -506,15 +577,15 @@ async function ttsLoop(token) {
   }
 }
 function ttsSettings() {
-  const seg = (k, opts) => `<div class="opts" style="margin:6px 0 14px">${opts.map(([v, t]) => `<button class="opt${String(S.tts[k]) === String(v) ? ' on' : ''}" data-ttsset="${k}" data-v="${v}">${t}</button>`).join('')}</div>`;
+  const seg = (k, opts) => `<div class="opts" role="group" aria-labelledby="tts-${k}" style="margin:6px 0 14px">${opts.map(([v, t]) => `<button class="opt${String(S.tts[k]) === String(v) ? ' on' : ''}" data-ttsset="${k}" data-v="${v}" aria-pressed="${String(S.tts[k]) === String(v)}">${t}</button>`).join('')}</div>`;
   showSheet(`<h2>朗讀設定</h2>
     <p class="muted" style="margin:0 0 12px;font-size:14px">按下方「🔊 朗讀」，手機會從目前這句開始念，念到哪句畫面就跟到哪句，一幕念完自動接下一幕。聲音由手機提供。</p>
-    <b>輪到我的台詞時</b>${seg('mine', [['read', '也念出來'], ['auto', '等我念，再自動繼續'], ['pause', '停下來，我按繼續']])}
+    <b id="tts-mine">輪到我的台詞時</b>${seg('mine', [['read', '也念出來'], ['auto', '等我念，再自動繼續'], ['pause', '停下來，我按繼續']])}
     <p class="muted" style="margin:-8px 0 14px;font-size:13px">打開「遮住我的台詞」時，會自動改成「等我念」，方便你對詞。</p>
-    <b>旁白（場景標題、舞台指示）</b>${seg('narr', [[true, '要念'], [false, '不要']])}
-    <b>朗讀速度</b>${seg('rate', [[0.8, '慢'], [1, '正常'], [1.2, '快'], [1.4, '很快']])}
-    <b>先念角色名</b>${seg('name', [[true, '要'], [false, '不要']])}
-    <b>聲音</b><div style="margin:6px 0 14px"><select id="ttsvoice" style="width:100%;padding:10px;font:inherit;border-radius:10px">
+    <b id="tts-narr">旁白（場景標題、舞台指示）</b>${seg('narr', [[true, '要念'], [false, '不要']])}
+    <b id="tts-rate">朗讀速度</b>${seg('rate', [[0.8, '慢'], [1, '正常'], [1.2, '快'], [1.4, '很快']])}
+    <b id="tts-name">先念角色名</b>${seg('name', [[true, '要'], [false, '不要']])}
+    <label for="ttsvoice"><b>聲音</b></label><div style="margin:6px 0 14px"><select id="ttsvoice" style="width:100%;padding:10px;font:inherit;border-radius:10px">
       <option value="auto">自動（不同角色用不同音高）</option>${zhVoices.map(v => `<option value="${esc(v.name)}"${S.tts.voice === v.name ? ' selected' : ''}>${esc(v.name)}（${esc(v.lang)}）</option>`).join('')}</select>
       ${zhVoices.length ? '' : '<div class="muted" style="font-size:13px;margin-top:6px">這支手機找不到中文語音，請到系統設定下載中文語音。</div>'}</div>
     <div class="btn-row"><button class="btn" data-tts="test">試聽</button><button class="btn primary" data-do="close" style="flex:1">完成</button></div>`);
@@ -523,8 +594,8 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-ttsset]'); if (!b) return;
   const v = b.dataset.v, k = b.dataset.ttsset;
   S.tts[k] = k === 'rate' ? +v : (k === 'name' || k === 'narr') ? v === 'true' : v; save();
-  if (k === 'rate' && $('#spd')) $('#spd').textContent = S.tts.rate + '×';
-  $$('[data-ttsset="' + k + '"]').forEach(x => x.classList.toggle('on', x === b));
+  if (k === 'rate' && $('#spd')) { $('#spd').textContent = S.tts.rate + '×'; $('#spd').setAttribute('aria-label', `朗讀速度 ${S.tts.rate} 倍，按一下切換`); }
+  $$('[data-ttsset="' + k + '"]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
 });
 document.addEventListener('change', e => { if (e.target.id === 'ttsvoice') { S.tts.voice = e.target.value; save(); } });
 
@@ -547,9 +618,9 @@ function keepRender() {
 }
 
 /* ---------- 閱讀頁的「更多選項」：每個開關都附一句白話說明 ---------- */
-const swHtml = (k, on) => `<button class="switch${on ? ' on' : ''}" data-opt="${k}" role="switch" aria-checked="${on}"></button>`;
+const swHtml = (k, on) => `<button class="switch${on ? ' on' : ''}" data-opt="${k}" role="switch" aria-checked="${!!on}" aria-labelledby="opt-${k}" aria-describedby="optd-${k}"></button>`;
 function openOpts() {
-  const row = (t, d, k, on) => `<div class="set"><div><b>${t}</b><div class="muted" style="font-size:13px">${d}</div></div>${swHtml(k, on)}</div>`;
+  const row = (t, d, k, on) => `<div class="set"><div><b id="opt-${k}">${t}</b><div class="muted" id="optd-${k}" style="font-size:13px">${d}</div></div>${swHtml(k, on)}</div>`;
   showSheet(`<div id="optsheet"><h2>更多選項</h2>
     ${row('只看我的台詞', '隱藏別人的台詞，只留你的台詞和前一句（當提詞）', 'onlyMine', S.onlyMine)}
     ${S.roles.length ? row('只看我有戲的場景', '整場都沒有你的戲就隱藏', 'myScenesOnly', S.myScenesOnly) : ''}
@@ -572,7 +643,7 @@ function openScenes() {
   }).join('')).join('') + '<div class="btn-row" style="margin-top:14px"><button class="btn" data-do="close" style="flex:1">關閉</button></div>');
 }
 function openFont() {
-  showSheet(`<h2>字體大小</h2><input type="range" min="14" max="32" value="${S.font}" data-set="font" style="width:100%;margin:10px 0">
+  showSheet(`<h2>字體大小</h2><input type="range" min="14" max="32" value="${S.font}" data-set="font" aria-label="字體大小" aria-valuetext="${S.font} 像素" style="width:100%;margin:10px 0">
     <p style="font-size:var(--fs);line-height:1.75;margin:0 0 14px">感謝老天爺，我們夢幻已久的豪華郵輪之旅，終於成行了。</p>
     <div class="btn-row"><button class="btn primary" data-do="close" style="flex:1">完成</button></div>`);
 }
@@ -606,8 +677,8 @@ function viewCards() {
     }
     const id = deck.ids[deck.i], l = allLines.get(id), cx = lineCtx.get(id) || { prev: [] }, sc = cx.sc;
     const cue = cx.prev.map(p => `<div class="fc-cue"><b style="color:hsl(${(roleById[p.who[0]] || { hue: 0 }).hue} 50% 45%)">${esc(p.label)}</b>　${fmtText(p.text.length > 90 ? p.text.slice(0, 90) + '…' : p.text)}</div>`).join('') || '<div class="fc-cue muted">（這是這一幕的第一句）</div>';
-    return `<div class="rrow" style="margin-top:18px"><div class="bar" style="flex:1"><i style="width:${deck.i / deck.ids.length * 100}%"></i></div><span class="muted" style="font-size:13px">${deck.i + 1}/${deck.ids.length}</span><button class="btn small ghost" data-fc="end">結束</button></div>
-    <div class="fc" data-fc="reveal"><div class="muted" style="font-size:13px;margin-bottom:10px">第${'一二三'[cx.act - 1]}幕・${esc(sc ? sc.title : '')}</div>
+    return `<h1 class="sr-only">閃卡練習 第 ${deck.i + 1} 張，共 ${deck.ids.length} 張</h1><div class="rrow" style="margin-top:18px"><div class="bar" style="flex:1"><i style="width:${deck.i / deck.ids.length * 100}%"></i></div><span class="muted" style="font-size:13px">${deck.i + 1}/${deck.ids.length}</span><button class="btn small ghost" data-fc="end">結束</button></div>
+    <div class="fc" data-fc="reveal" aria-live="polite"><div class="muted" style="font-size:13px;margin-bottom:10px">第${'一二三'[cx.act - 1]}幕・${esc(sc ? sc.title : '')}</div>
       ${cx.stage ? `<div class="stage" style="text-align:left;margin:0 0 8px">（${esc(cx.stage)}）</div>` : ''}${cue}
       <div class="fc-q">輪到你：${esc(l.label)}${l.dir ? `<span class="dir">（${esc(l.dir)}）</span>` : ''}</div>
       <div class="fc-ans${deck.show ? '' : ' hid'}">${deck.show ? fmtText(l.text) : deck.hint ? hintText(l.text) : '先自己念念看，再點一下卡片看答案'}</div>
@@ -615,10 +686,10 @@ function viewCards() {
     <div class="fc-btns">${deck.show ? '<button class="btn bad" data-fc="bad">✗ 忘了</button><button class="btn good" data-fc="ok">✓ 記得</button>'
         : `<button class="btn" data-fc="hint">提示首字</button><button class="btn primary" data-fc="reveal">看答案</button>`}</div>`;
   }
-  const n = deckIds().length, seg = (k, opts) => `<div class="opts" style="margin:6px 0 16px;flex-wrap:wrap">${opts.map(([v, t]) => `<button class="opt${String(c[k]) === String(v) ? ' on' : ''}" data-cset="${k}" data-v="${v}">${t}</button>`).join('')}</div>`;
+  const n = deckIds().length, seg = (k, opts, label) => `<div class="opts" role="group" aria-label="${label}" style="margin:6px 0 16px;flex-wrap:wrap">${opts.map(([v, t]) => `<button class="opt${String(c[k]) === String(v) ? ' on' : ''}" data-cset="${k}" data-v="${v}" aria-pressed="${String(c[k]) === String(v)}">${t}</button>`).join('')}</div>`;
   return `<h1 class="page-title">閃卡練習</h1><p class="muted" style="margin:0 0 12px">卡片會顯示前一句，你先回想自己的台詞，再翻開對答案。</p>
-    <div class="card"><b>範圍</b>${seg('scope', [[0, '全劇'], [1, '第一幕'], [2, '第二幕'], [3, '第三幕']])}
-      <b>要練哪些</b>${seg('deck', [['unmastered', '還沒背熟的'], ['all', '全部我的台詞'], ['weak', '常忘／⚠ 標記的']])}</div>
+    <div class="card"><b>範圍</b>${seg('scope', [[0, '全劇'], [1, '第一幕'], [2, '第二幕'], [3, '第三幕']], '範圍')}
+      <b>要練哪些</b>${seg('deck', [['unmastered', '還沒背熟的'], ['all', '全部我的台詞'], ['weak', '常忘／⚠ 標記的']], '要練哪些')}</div>
     <button class="btn primary" data-fc="start" style="width:100%;font-size:18px"${n ? '' : ' disabled'}>${n ? `開始練習（${n} 張）` : '這個範圍沒有台詞可以練'}</button>`;
 }
 function fcAct(a) {
@@ -689,20 +760,25 @@ const TOUR = [
     demo: '<div class="line mine"><div class="who" style="--h:20">若心</div><div class="say covered"><span class="hintt">還＿＿＿＿，是＿，我＿＿＿</span></div></div><div class="note-box">📝 這裡要停頓一拍，轉身看艾薇</div><p class="muted" style="margin:10px 0 0;font-size:13px">小提醒：把網站「加到主畫面」就能離線使用</p>' },
 ];
 function openTour() {
-  const o = $('#overlay');
-  o.innerHTML = `<div class="tour" role="dialog" aria-label="新手導覽"><button class="skip" data-tour="skip">略過</button>
-    <div class="track" id="tourtrack">${TOUR.map(s => `<section><div class="ticon">${s.icon}</div><h2>${s.title}</h2><p>${s.text}</p><div class="demo">${s.demo}</div></section>`).join('')}</div>
-    <div class="dots" id="tourdots">${TOUR.map(() => '<i></i>').join('')}</div>
-    <div class="tour-btns"><button class="btn" data-tour="prev">上一步</button><button class="btn primary" data-tour="next">下一步</button></div></div>`;
-  o.hidden = false;
-  const tr = $('#tourtrack'), upd = () => {
-    const i = Math.round(tr.scrollLeft / tr.clientWidth);
-    $$('#tourdots i').forEach((d, k) => d.classList.toggle('on', k === i));
-    $('[data-tour=prev]').style.visibility = i ? 'visible' : 'hidden';
-    $('[data-tour=next]').textContent = i === TOUR.length - 1 ? '開始使用' : '下一步';
-    tr.dataset.i = i;
-  };
-  tr.addEventListener('scroll', upd, { passive: true }); upd();
+  openDialog(`<div class="tour"><button class="skip" data-tour="skip">略過</button>
+    <div class="track" id="tourtrack">${TOUR.map(s => `<section><div class="ticon" aria-hidden="true">${s.icon}</div><h2>${s.title}</h2><p>${s.text}</p><div class="demo" aria-hidden="true">${s.demo}</div></section>`).join('')}</div>
+    <div class="dots" id="tourdots" aria-hidden="true">${TOUR.map(() => '<i></i>').join('')}</div><p class="sr-only" id="tourstep" role="status"></p>
+    <div class="tour-btns"><button class="btn" data-tour="prev">上一步</button><button class="btn primary" data-tour="next">下一步</button></div></div>`, '新手導覽');
+  const tr = $('#tourtrack');
+  tr.addEventListener('scroll', () => {
+    const i = Math.max(0, Math.min(TOUR.length - 1, Math.round(tr.scrollLeft / (tr.clientWidth || 1))));
+    if (tr.dataset.i !== String(i)) setTourStep(tr, i);
+  }, { passive: true });
+  setTourStep(tr, 0);
+  $('[data-tour=next]').focus();
+}
+function setTourStep(tr, i) {
+  $$('#tourdots i').forEach((d, k) => d.classList.toggle('on', k === i));
+  $$('section', tr).forEach((sec, k) => { sec.inert = k !== i; }); // 畫面外的頁不讓 Tab 和螢幕閱讀器跑進去
+  $('[data-tour=prev]').style.visibility = i ? 'visible' : 'hidden';
+  $('[data-tour=next]').textContent = i === TOUR.length - 1 ? '開始使用' : '下一步';
+  $('#tourstep').textContent = `第 ${i + 1} 步，共 ${TOUR.length} 步：${TOUR[i].title}`;
+  tr.dataset.i = i;
 }
 function tourAct(a) {
   const tr = $('#tourtrack'); if (!tr) return;
@@ -712,7 +788,10 @@ function tourAct(a) {
     if (!S.roles.length) openRolePicker(true);
     return;
   }
-  tr.scrollTo({ left: (i + (a === 'next' ? 1 : -1)) * tr.clientWidth, behavior: 'smooth' });
+  const to = Math.max(0, Math.min(TOUR.length - 1, i + (a === 'next' ? 1 : -1)));
+  if (tr.clientWidth && tr.scrollTo) tr.scrollTo({ left: to * tr.clientWidth, behavior: smooth() });
+  else setTourStep(tr, to); // 沒有排版資訊（測試環境）時直接切頁
+  if (to === 0) $('[data-tour=next]').focus(); // 「上一步」在第一頁會隱藏，焦點移到「下一步」
 }
 const TIPS = {
   read: ['看劇本', '點一下任何一句，就會標出「目前這句」，用下方按鈕上一句、下一句、跳到「我的下一句」，或按「🔊 朗讀」讓手機念給你聽。想背台詞，打開上方的「遮住我的台詞」。'],
@@ -728,7 +807,7 @@ function maybeTip() {
   setTimeout(() => {
     if (location.hash !== at || !$('#overlay').hidden || $('.tip') || S.tipsSeen[key]) return;
     S.tipsSeen[key] = 1; save();
-    const d = document.createElement('div'); d.className = 'tip' + (key === 'read' ? ' high' : '');
+    const d = document.createElement('div'); d.className = 'tip' + (key === 'read' ? ' high' : ''); d.setAttribute('role', 'status');
     d.innerHTML = `<b>${tip[0]}小提示</b><p>${tip[1]}</p><button class="btn small primary" data-tip="x">知道了</button>`;
     document.body.appendChild(d);
   }, 600);
@@ -743,8 +822,8 @@ function openNote(key) {
   else { const l = Object.values(linesByAct).flat().find(x => x.id === key); title = l ? `${l.label}：${l.text.replace(/\n/g, ' ').slice(0, 26)}…` : ''; }
   const tags = ['停頓', '轉身', '放慢', '大聲', '放柔', '看著對方', '走位'];
   showSheet(`<h2>筆記</h2><p class="muted" style="margin:0 0 10px;font-size:14px">${esc(title)}</p>
-    <textarea id="notetxt" rows="5" placeholder="例如：這裡要停頓一拍、轉身看艾薇…">${esc(S.notes[key] || '')}</textarea>
-    <div class="opts" style="margin:8px 0">${tags.map(t => `<button class="opt" data-do="tag" data-tag="${t}">${t}</button>`).join('')}</div>
+    <textarea id="notetxt" rows="5" aria-label="筆記內容" placeholder="例如：這裡要停頓一拍、轉身看艾薇…">${esc(S.notes[key] || '')}</textarea>
+    <div class="opts" role="group" aria-label="快速加入" style="margin:8px 0">${tags.map(t => `<button class="opt" data-do="tag" data-tag="${t}">${t}</button>`).join('')}</div>
     ${isScene ? '' : `<label class="pick"><input type="checkbox" id="noteflag" ${S.flags[key] ? 'checked' : ''}>⚠ 標記為常忘（之後可以專門複習）</label>`}
     <div class="btn-row" style="margin-top:14px"><button class="btn primary" data-do="saveNote" data-key="${esc(key)}" style="flex:1">儲存</button>
     ${S.notes[key] || S.flags[key] ? `<button class="btn" data-do="delNote" data-key="${esc(key)}">刪除</button>` : ''}<button class="btn" data-do="close">取消</button></div>`);
@@ -757,7 +836,8 @@ function exportData() {
 }
 document.addEventListener('change', e => {
   if (e.target.id !== 'importfile' || !e.target.files[0]) return;
-  e.target.files[0].text().then(txt => {
+  const file = e.target.files[0]; e.target.value = '';
+  file.text().then(txt => {
     const d = JSON.parse(txt);
     if (d.app !== 'xmas-play-2026') throw 0;
     ['roles', 'mastered', 'notes', 'flags', 'roleNotes', 'prompts', 'font', 'theme'].forEach(k => { if (d[k] !== undefined) S[k] = d[k]; });
@@ -777,7 +857,7 @@ function gotoScene(id) {
     let n = el.nextElementSibling; while (n && !n.classList.contains('line')) n = n.nextElementSibling;
     if (n) return setCursor($$('.line').indexOf(n));
   }
-  el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  el.scrollIntoView({ block: 'start', behavior: smooth() });
 }
 
 /* ---------- 螢幕常亮 ---------- */
@@ -790,6 +870,11 @@ async function wake(on) {
 }
 
 /* ---------- 事件 ---------- */
+function toggleReveal(say) {
+  const id = say.closest('.line').dataset.id, on = !say.classList.contains('revealed');
+  say.classList.toggle('revealed', on); on ? revealed.add(id) : revealed.delete(id);
+  say.setAttribute('aria-expanded', on); say.setAttribute('aria-label', on ? '台詞已顯示，按一下再遮住' : '台詞已遮住，按一下顯示');
+}
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-do],[data-opt],[data-chk],[data-nav],[data-role],[data-fgt],[data-note],[data-scene],[data-tts],[data-prep],[data-tour],[data-tip],.script .line,[data-cards],[data-fc],[data-cset],[data-sg],.covered,#overlay');
   if (!t) return;
@@ -802,7 +887,12 @@ document.addEventListener('click', e => {
   if (d.cards) { S.cards.deck = d.cards; save(); deck = null; location.hash = '#/cards'; if (route.name === 'cards') render(); return; }
   if (d.fc) return fcAct(d.fc);
   if (d.cset) { S.cards[d.cset] = d.cset === 'scope' ? +d.v : d.cset === 'shuffle' ? d.v === 'true' : d.v; save(); return render(); }
-  if (d.sg) { closeSheet(); const [ac, sid] = d.sg.split(':'); return +ac === route.act && route.name === 'read' ? gotoScene(sid) : (location.hash = `#/read/${ac}?scene=${sid}`); }
+  if (d.sg) {
+    closeSheet(); const [ac, sid] = d.sg.split(':');
+    if (+ac === route.act && route.name === 'read') return gotoScene(sid);
+    const h = `#/read/${ac}?scene=${sid}${route.q.role ? '&role=' + encodeURIComponent(route.q.role) : ''}`;
+    return location.hash === h ? render() : (location.hash = h);
+  }
   if (d.opt) {
     if (d.opt === 'hint') S.hint = S.hint === 'first' ? 'none' : 'first'; else S[d.opt] = !S[d.opt];
     save(); route.name === 'read' ? (revealed.clear(), keepRender()) : render();
@@ -811,7 +901,7 @@ document.addEventListener('click', e => {
   }
   if (d.chk) {
     S.mastered[d.chk] ? delete S.mastered[d.chk] : (S.mastered[d.chk] = 1); save();
-    const ln = t.closest('.line'); t.classList.toggle('on', !!S.mastered[d.chk]); ln.classList.toggle('mastered', !!S.mastered[d.chk]);
+    const ln = t.closest('.line'); t.classList.toggle('on', !!S.mastered[d.chk]); t.setAttribute('aria-pressed', !!S.mastered[d.chk]); ln.classList.toggle('mastered', !!S.mastered[d.chk]);
     { const p = myProgress(focusRoles()).find(x => x.n === route.act), el = $('#progtxt'); if (el && p) { el.textContent = `本幕已背熟 ${p.done}/${p.total}`; el.previousElementSibling.firstChild.style.width = p.done / p.total * 100 + '%'; } }
     return;
   }
@@ -820,15 +910,20 @@ document.addEventListener('click', e => {
     return;
   }
   if (d.role) { S.roles = S.roles.includes(d.role) ? S.roles.filter(r => r !== d.role) : [...S.roles, d.role]; save(); const y = scrollY; render(); scrollTo(0, y); return; }
-  if (d.tts === 'speed') { const r = [0.8, 1, 1.2, 1.4], i = r.indexOf(S.tts.rate); S.tts.rate = r[(i + 1) % r.length]; save(); $('#spd').textContent = S.tts.rate + '×'; toast(`朗讀速度 ${S.tts.rate}×`); return; }
+  if (d.tts === 'speed') { const r = [0.8, 1, 1.2, 1.4], i = r.indexOf(S.tts.rate); S.tts.rate = r[(i + 1) % r.length]; save(); $('#spd').textContent = S.tts.rate + '×'; $('#spd').setAttribute('aria-label', `朗讀速度 ${S.tts.rate} 倍，按一下切換`); toast(`朗讀速度 ${S.tts.rate}×`); return; }
   if (d.tts === 'test') { speechSynthesis.cancel(); utter('各位，我們準備好了嗎？來，從第一句開始。', 'kefan'); return; }
   if (d.tts) return d.tts === 'toggle' ? (playing ? ttsStop() : ttsStart()) : d.tts === 'set' ? ttsSettings() : null;
   if (d.note) return openNote(d.note);
   if (d.scene) return gotoScene(d.scene);
+  if (d.do === 'close' && t.matches('a[href^="#"]')) { // 搜尋結果：先關掉對話框再跳過去；同一句再點一次也要捲過去
+    e.preventDefault(); const href = t.getAttribute('href'); closeSheet();
+    if (location.hash === href) render(); else location.hash = href;
+    return;
+  }
   if (d.do) return doAction(d.do, e, t);
   if (t.classList.contains('line')) { // 點哪一句，哪一句就是「目前這句」；被蓋住的台詞順便翻開
     const say = $('.covered', t);
-    if (say) { const was = say.classList.contains('revealed'); say.classList.toggle('revealed'); was ? revealed.delete(t.dataset.id) : revealed.add(t.dataset.id); }
+    if (say) toggleReveal(say);
     setCursor($$('.line').indexOf(t), false); return;
   }
   if (t.classList.contains('covered')) { t.closest('.line').click(); return; }
@@ -836,7 +931,13 @@ document.addEventListener('click', e => {
 function doAction(a, e, t) {
   if (a === 'pick') openRolePicker(false);
   else if (a === 'close') closeSheet();
-  else if (a === 'saveRoles') { S.roles = $$('#overlay input:checked').map(i => i.value); save(); closeSheet(); render(); toast(S.roles.length ? '已儲存我的角色' : '尚未選擇角色'); }
+  else if (a === 'saveRoles') {
+    S.roles = $$('#overlay input:checked').map(i => i.value);
+    // 還沒開始看劇本時，「繼續看劇本」直接帶到自己第一次出場的那一幕（例如蕭邦第一幕沒有戲）
+    const acts = actsOfRoles(S.roles);
+    if (!S.last.line && acts.length && !acts.includes(S.last.act)) S.last = { act: acts[0], line: null };
+    save(); closeSheet(); render(); toast(S.roles.length ? '已儲存我的角色' : '尚未選擇角色');
+  }
   else if (a === 'font+' || a === 'font-') { S.font = Math.min(32, Math.max(14, S.font + (a === 'font+' ? 1 : -1))); document.documentElement.style.setProperty('--fs', S.font + 'px'); save(); toast(`字體 ${S.font}`); }
   else if (a === 'search') openSearch();
   else if (a === 'scenes') openScenes();
@@ -845,7 +946,7 @@ function doAction(a, e, t) {
   else if (a === 'printnow') window.print();
   else if (a === 'share') shareApp();
   else if (a === 'tour') { S.tipsSeen = {}; save(); openTour(); }
-  else if (a === 'revealAll') { $$('.covered').forEach(c => { c.classList.add('revealed'); revealed.add(c.closest('.line').dataset.id); }); closeSheet(); }
+  else if (a === 'revealAll') { $$('.covered:not(.revealed)').forEach(toggleReveal); closeSheet(); }
   else if (a === 'ics') downloadIcs();
   else if (a === 'past') { S.showPast = !S.showPast; save(); render(); }
   else if (a === 'install' && installEvt) { installEvt.prompt(); installEvt = null; }
@@ -865,12 +966,16 @@ document.addEventListener('input', e => {
   const rn = e.target.closest('[data-rn]');
   if (rn) { rn.value.trim() ? S.roleNotes[rn.dataset.rn] = rn.value : delete S.roleNotes[rn.dataset.rn]; save(); return; }
   const t = e.target.closest('[data-set]'); if (!t) return;
-  if (t.dataset.set === 'font') { S.font = +t.value; document.documentElement.style.setProperty('--fs', S.font + 'px'); }
+  if (t.dataset.set === 'font') { S.font = +t.value; t.setAttribute('aria-valuetext', `${S.font} 像素`); document.documentElement.style.setProperty('--fs', S.font + 'px'); }
   if (t.dataset.set === 'theme') { S.theme = t.value; applyTheme(); }
   save();
 });
 document.addEventListener('keydown', e => {
-  if (route.name !== 'read' || e.target.closest('input,textarea,select') || !$('#overlay').hidden) return;
+  if (route.name !== 'read' || !$('#overlay').hidden || e.altKey || e.ctrlKey || e.metaKey) return;
+  const cov = e.target.closest && e.target.closest('.covered[role=button]');
+  if (cov && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); cov.closest('.line').click(); return; }
+  if (e.target.closest && e.target.closest('input,textarea,select,[contenteditable]')) return;
+  if (e.key === ' ' && e.target.closest && e.target.closest('button,a[href],summary,[role=button],[role=switch]')) return; // 空白鍵留給按鈕本身
   if (e.key === 'ArrowDown' || e.key === ' ' || e.key === 'ArrowRight') { e.preventDefault(); stepCursor(1); }
   if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); stepCursor(-1); }
 });
