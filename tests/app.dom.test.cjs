@@ -108,9 +108,13 @@ t('背台詞：遮住的台詞可以用鍵盤翻開，狀態會告訴螢幕閱�
   assert.equal(say.getAttribute('role'), 'button');
   assert.equal(say.getAttribute('tabindex'), '0');
   assert.equal(say.getAttribute('aria-expanded'), 'false');
+  // 不用 aria-label：它會蓋掉內容，翻開後螢幕閱讀器念不到台詞（也違反 WCAG 2.5.3 名稱要包含看得到的字）
+  assert.equal(say.getAttribute('aria-label'), null);
+  assert.match(say.querySelector('.covst').textContent, /已遮住/);
   say.focus(); app.key('Enter', say);
   assert.ok(say.classList.contains('revealed'), 'Enter 沒有翻開台詞');
   assert.equal(say.getAttribute('aria-expanded'), 'true');
+  assert.match(say.querySelector('.covst').textContent, /再遮住/);
   const chk = say.closest('.line').querySelector('[data-chk]');
   assert.equal(chk.getAttribute('aria-pressed'), 'false');
   app.click(chk);

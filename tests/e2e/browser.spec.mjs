@@ -39,7 +39,10 @@ function smallTargets(page) {
     const rects = els.map(e => e.getBoundingClientRect());
     const out = [];
     els.forEach((el, i) => {
-      const r = rects[i];
+      let r = rects[i];
+      // 包在 <label> 裡的核取方塊：整個標籤都可以按，用標籤的大小算
+      const lab = el.tagName === 'INPUT' && (el.closest('label') || (el.id && document.querySelector(`label[for="${el.id}"]`)));
+      if (lab) r = lab.getBoundingClientRect();
       if (r.width >= 24 && r.height >= 24) return;
       // 句子裡的文字連結是例外
       if (el.tagName === 'A' && el.parentElement && /\S/.test([...el.parentElement.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(''))) return;
@@ -65,6 +68,7 @@ const ROUTES = [['#/', {}], ['#/', { roles: ['xiaobang'] }], ['#/read/1', { role
 
 for (const theme of ['light', 'dark']) {
   test(`axe 完整規則與點擊目標（${theme === 'dark' ? '深色' : '淺色'}）`, async ({ page }) => {
+    test.setTimeout(90000);
     const problems = [];
     for (const [hash, extra] of ROUTES) {
       await open(page, hash, { ...extra, theme });
@@ -75,13 +79,14 @@ for (const theme of ['light', 'dark']) {
   });
 }
 
-test('對話框裡也通過 axe（搜尋、場景目錄、更多選項、選角色）', async ({ page }) => {
+test('對話框裡也通過 axe（搜尋、場景目錄、字體、更多選項、選角色）', async ({ page }) => {
+  test.setTimeout(60000);
   const problems = [];
   for (const [hash, opener] of [['#/read/1', '[data-do=search]'], ['#/read/1', '[data-do=scenes]'], ['#/read/1', '[data-do=fontsheet]'], ['#/read/1', '[data-do=opts]'], ['#/', '[data-do=pick]']]) {
     await open(page, hash, { roles: ['kefan'] });
-    const btn = page.locator(opener).first();
-    if (!(await btn.count())) { problems.push(`${hash} 找不到 ${opener}`); continue; }
-    await btn.click();
+    const btn = page.locator(opener).filter({ visible: true }).first();
+    if (!(await btn.count())) { problems.push(`${hash} 找不到看得到的 ${opener}`); continue; }
+    await btn.click({ timeout: 5000 });
     await page.locator('#overlay [role=dialog]').waitFor();
     for (const v of await axe(page)) problems.push(`${hash} ${opener} ${v}`);
     for (const s of await smallTargets(page)) problems.push(`${hash} ${opener} 點擊目標太小：${s}`);

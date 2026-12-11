@@ -201,7 +201,7 @@ function lineHtml(it, o) {
   const cls = ['line', o.mine && 'mine', it.spot && 'spot', o.cue && 'cue', o.mine && S.cover && 'memo', o.mine && S.mastered[it.id] && 'mastered', S.flags[it.id] && 'flag'].filter(Boolean).join(' ');
   return `<div class="${cls}" data-id="${it.id}"${o.mine ? ' data-mine="1"' : ''}>
     <div class="who" style="--h:${hue}">${esc(it.label)}<button class="nb${S.notes[it.id] || S.flags[it.id] ? ' on' : ''}" data-note="${it.id}" aria-label="${esc(it.label)}這句的筆記${S.flags[it.id] ? '（常忘）' : S.notes[it.id] ? '（有筆記）' : ''}">${S.flags[it.id] ? '⚠' : S.notes[it.id] ? '📝' : '✎'}</button></div>
-    <div class="say${covered ? ' covered' + (revealed.has(it.id) ? ' revealed' : '') : ''}"${covered ? ` role="button" tabindex="0" aria-expanded="${revealed.has(it.id)}" aria-label="${revealed.has(it.id) ? '台詞已顯示，按一下再遮住' : '台詞已遮住，按一下顯示'}"` : ''}>${it.dir ? `<span class="dir">（${esc(it.dir)}）</span>` : ''}<span class="real">${fmtText(it.text)}</span>${covered ? `<span class="hintt">${hintText(it.text)}</span>` : ''}${S.notes[it.id] ? `<div class="note-box">📝 ${esc(S.notes[it.id])}</div>` : ''}</div>
+    <div class="say${covered ? ' covered' + (revealed.has(it.id) ? ' revealed' : '') : ''}"${covered ? ` role="button" tabindex="0" aria-expanded="${revealed.has(it.id)}"` : ''}>${it.dir ? `<span class="dir">（${esc(it.dir)}）</span>` : ''}<span class="real">${fmtText(it.text)}</span>${covered ? `<span class="hintt">${hintText(it.text)}</span><span class="sr-only covst">${revealed.has(it.id) ? '（按一下再遮住）' : '（台詞已遮住，按一下顯示）'}</span>` : ''}${S.notes[it.id] ? `<div class="note-box">📝 ${esc(S.notes[it.id])}</div>` : ''}</div>
     ${o.mine && S.cover ? `<div class="chkrow"><button class="fgt" data-fgt="${it.id}">✗ 忘了</button><button class="chk${S.mastered[it.id] ? ' on' : ''}" data-chk="${it.id}" aria-pressed="${!!S.mastered[it.id]}">✓ 背熟</button></div>` : ''}
   </div>`;
 }
@@ -348,7 +348,7 @@ function viewRoles() {
       <details class="rn"${S.roleNotes[r.id] ? ' open' : ''}><summary>角色小傳／筆記${S.roleNotes[r.id] ? ' 📝' : ''}</summary>
         <textarea data-rn="${r.id}" rows="4" aria-label="${esc(r.name)}的角色小傳／筆記" placeholder="寫下這個角色的背景、個性、和其他人的關係…（只存在你的手機）">${esc(S.roleNotes[r.id] || '')}</textarea></details>
       <div class="btn-row"><button class="btn small${sel ? '' : ' primary'}" data-role="${r.id}" aria-label="${sel ? '取消' : '設為'}我的角色：${esc(r.name)}">${sel ? '取消我的角色' : '設為我的角色'}</button>
-      ${per ? `<a class="btn small" style="text-decoration:none;display:inline-flex;align-items:center" href="#/read/${first}?role=${r.id}" aria-label="看${esc(r.name)}的台詞">看他的台詞</a>` : ''}</div></div>`;
+      ${per ? `<a class="btn small" style="text-decoration:none;display:inline-flex;align-items:center" href="#/read/${first}?role=${r.id}" aria-label="看他的台詞：${esc(r.name)}">看他的台詞</a>` : ''}</div></div>`;
   };
   const g = k => D.script.roles.filter(r => r.group === k && r.id !== 'video').map(card).join('');
   return `<h1 class="page-title">角色</h1><p class="muted" style="margin:0">可以複選（例如一人分飾兩角）。</p>
@@ -881,7 +881,7 @@ async function wake(on) {
 function toggleReveal(say) {
   const id = say.closest('.line').dataset.id, on = !say.classList.contains('revealed');
   say.classList.toggle('revealed', on); on ? revealed.add(id) : revealed.delete(id);
-  say.setAttribute('aria-expanded', on); say.setAttribute('aria-label', on ? '台詞已顯示，按一下再遮住' : '台詞已遮住，按一下顯示');
+  say.setAttribute('aria-expanded', on); const st = say.querySelector('.covst'); if (st) st.textContent = on ? '（按一下再遮住）' : '（台詞已遮住，按一下顯示）';
 }
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-do],[data-opt],[data-chk],[data-nav],[data-role],[data-fgt],[data-note],[data-scene],[data-tts],[data-prep],[data-tour],[data-tip],.script .line,[data-cards],[data-fc],[data-cset],[data-sg],.covered,#overlay');
