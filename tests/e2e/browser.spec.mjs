@@ -85,7 +85,8 @@ test('對話框裡也通過 axe（搜尋、場景目錄、字體、更多選項�
   for (const [hash, opener] of [['#/read/1', '[data-do=search]'], ['#/read/1', '[data-do=scenes]'], ['#/read/1', '[data-do=fontsheet]'], ['#/read/1', '[data-do=opts]'], ['#/', '[data-do=pick]']]) {
     await open(page, hash, { roles: ['kefan'] });
     const btn = page.locator(opener).filter({ visible: true }).first();
-    if (!(await btn.count())) { problems.push(`${hash} 找不到看得到的 ${opener}`); continue; }
+    // 電腦版的場景目錄直接放在左邊，沒有按鈕；其他按鈕一定要有
+    if (!(await btn.count())) { if (opener !== '[data-do=scenes]') problems.push(`${hash} 找不到看得到的 ${opener}`); continue; }
     await btn.click({ timeout: 5000 });
     await page.locator('#overlay [role=dialog]').waitFor();
     for (const v of await axe(page)) problems.push(`${hash} ${opener} ${v}`);
