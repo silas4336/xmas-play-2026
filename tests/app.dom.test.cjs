@@ -207,7 +207,9 @@ t('行程：匯出的 .ics 每場排練都有，演出排在最後', async () =>
   app.window.URL.revokeObjectURL = () => {};
   app.window.HTMLAnchorElement.prototype.click = function () {};
   app.click(app.$('[data-do=ics]'));
-  const txt = await blob.text();
+  const raw = await blob.text();
+  for (const line of raw.split('\r\n')) assert.ok(Buffer.byteLength(line) <= 75, `太長：${line}`);
+  const txt = raw.replace(/\r\n /g, ''); // 把折行接回來再比對
   const evs = JSON.parse(H.read('data/schedule.json')).events;
   const n = evs.reduce((s, e) => s + (e.parts ? e.parts.length : 1), 0);
   assert.equal((txt.match(/BEGIN:VEVENT/g) || []).length, n);
@@ -215,13 +217,14 @@ t('行程：匯出的 .ics 每場排練都有，演出排在最後', async () =>
   assert.equal(new Set(uids).size, uids.length, 'UID 重複');
   assert.match(txt, /SUMMARY:聖誕劇｜正式演出/);
   // 12/24 下午集合、晚上 19:30 演出，要分成兩筆，晚上那筆是演出時間
-  assert.match(txt, /DTSTART:20261224T130000\r\nDTEND:20261224T193000\r\nSUMMARY:聖誕劇｜正式演出：矽谷場｜集合服化/);
-  assert.match(txt, /DTSTART:20261224T193000\r\nDTEND:20261224T220000\r\nSUMMARY:聖誕劇｜正式演出：矽谷場｜正式演出/);
+  assert.match(txt, /DTSTART:20261224T050000Z\r\nDTEND:20261224T113000Z\r\nSUMMARY:聖誕劇｜正式演出：矽谷場｜集合服化/);
+  assert.match(txt, /DTSTART:20261224T113000Z\r\nDTEND:20261224T140000Z\r\nSUMMARY:聖誕劇｜正式演出：矽谷場｜正式演出/);
   // 12/22 晚上兩次總彩各一筆
-  assert.match(txt, /DTSTART:20261222T170000\r\nDTEND:20261222T193000\r\nSUMMARY:聖誕劇｜[^\r]*總彩（第一次）/);
-  assert.match(txt, /DTSTART:20261222T193000\r\nDTEND:20261222T213000\r\nSUMMARY:聖誕劇｜[^\r]*總彩（第二次）/);
+  assert.match(txt, /DTSTART:20261222T090000Z\r\nDTEND:20261222T113000Z\r\nSUMMARY:聖誕劇｜[^\r]*總彩（第一次）/);
+  assert.match(txt, /DTSTART:20261222T113000Z\r\nDTEND:20261222T133000Z\r\nSUMMARY:聖誕劇｜[^\r]*總彩（第二次）/);
   assert.doesNotMatch(txt, /一小時後排練\r\n[\s\S]*?SUMMARY:聖誕劇｜正式演出/);
   assert.ok(txt.startsWith('BEGIN:VCALENDAR') && txt.trim().endsWith('END:VCALENDAR'));
+  assert.match(txt, /DTSTAMP:\d{8}T\d{6}Z/);
   app.close();
 });
 

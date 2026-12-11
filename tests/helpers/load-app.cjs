@@ -1,6 +1,4 @@
 'use strict';
-// 劇組在台灣，網站用手機的當地時間算行程；測試固定用台北時間，不管跑測試的電腦在哪個時區
-process.env.TZ = 'Asia/Taipei';
 /* 在 jsdom 裡載入整個劇本網站（index.html + app.js + data/*.json），給 DOM 測試用。
    用到 devDependencies 的 jsdom、axe-core（npm ci 會裝好）。 */
 const fs = require('fs');

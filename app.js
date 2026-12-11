@@ -130,12 +130,16 @@ const myNames = () => S.roles.map(roleName);
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 1800); }
 const WEEK = '日一二三四五六';
 const actsLabel = acts => (acts.length === 3 ? '全劇' : acts.length ? acts.map(n => `第${'一二三'[n - 1]}幕`).join('、') : '全員讀本');
-const evDate = e => new Date(`${e.date}T${e.time}:00`);
+// 行程的日期時間都是台灣時間。手機設在別的時區（出國、旅行）時也照台灣時間算，不然「今天／明天」和行事曆會差一天或幾小時
+const at = (date, time) => new Date(`${date}T${time}:00+08:00`);
+const evDate = e => at(e.date, e.time);
 // 一天有好幾段（集合、演出、兩次總彩）時，schedule.json 用 parts 列出各段時間
 const evParts = e => (e.parts && e.parts.length ? e.parts : [{ time: e.time }]);
 // 最後一段開始 3 小時後才算結束，晚上的總彩、演出當天都還留在「下一次」
-const evEnd = e => new Date(`${e.date}T${evParts(e)[evParts(e).length - 1].time}:00`).getTime() + 3 * 36e5;
-const dayDiff = (a, b) => Math.round((new Date(a.getFullYear(), a.getMonth(), a.getDate()) - new Date(b.getFullYear(), b.getMonth(), b.getDate())) / 864e5);
+const evEnd = e => at(e.date, evParts(e)[evParts(e).length - 1].time).getTime() + 3 * 36e5;
+const twDay = d => new Date(d.getTime() + 8 * 36e5).toISOString().slice(0, 10); // 台灣的日期 YYYY-MM-DD
+const weekday = date => WEEK[new Date(date + 'T00:00:00Z').getUTCDay()];
+const dayDiff = (a, b) => Math.round((Date.parse(twDay(a)) - Date.parse(twDay(b))) / 864e5);
 function actsOfRoles(f) { // 這些角色有戲的幕
   return [1, 2, 3].filter(n => linesByAct[n].some(l => l.who.some(w => f.includes(w))));
 }
@@ -157,13 +161,13 @@ function viewHome() {
     const cnt = dd === 0 ? '就是今天！' : dd === 1 ? '明天' : `${dd} 天後`;
     const involved = actsLabel(next.acts);
     const mine = !S.roles.length || !next.acts.length ? '' : next.acts.some(a => my.includes(a)) ? '<span class="chip gold">本場有你的戲</span>' : '<span class="chip">本場沒有你的戲（依幕次推算）</span>';
-    nextHtml = `<div class="next-date">${+next.date.slice(5, 7)}/${+next.date.slice(8)}<small>週${WEEK[evDate(next).getDay()]} ${next.time}</small></div>
+    nextHtml = `<div class="next-date">${+next.date.slice(5, 7)}/${+next.date.slice(8)}<small>週${weekday(next.date)} ${next.time}</small></div>
       <p style="margin:6px 0"><b>${esc(next.title)}</b> <span class="count">· ${cnt}</span></p>
       <div class="chips"><span class="chip">${involved}</span>${mine}</div>
       ${next.note ? `<p class="muted" style="margin:8px 0 0;font-size:14px">${esc(next.note)}</p>` : ''}`;
   }
   const dropDay = D.schedule.milestones.find(m => m.title === '丟本');
-  const dd = dropDay ? dayDiff(new Date(dropDay.date + 'T00:00:00'), now) : -1;
+  const dd = dropDay ? dayDiff(at(dropDay.date, '00:00'), now) : -1;
   const drop = dd > 0 ? `<div class="card"><h3>距離丟本</h3><span class="next-date">${dd}<small>天（${dropDay.date.slice(5).replace('-', '/')} 起不看劇本）</small></span></div>`
     : dd === 0 ? '<div class="card"><h3>丟本</h3><b>今天開始丟本！加油！</b></div>' : '';
   const prog = S.roles.length ? myProgress(S.roles).filter(p => p.total).map(p => `
@@ -376,13 +380,13 @@ function viewSchedule() {
   D.schedule.events.forEach((e, i) => {
     const d = evDate(e), past = i < upcomingIdx || upcomingIdx < 0;
     if (past && !S.showPast) return;
-    const m = `${d.getMonth() + 1} 月`;
+    const m = `${+e.date.slice(5, 7)} 月`;
     if (m !== lastM) { html += `<div class="month">${m}</div>`; lastM = m; }
     const today = dayDiff(d, now) === 0;
     const acts = actsLabel(e.acts);
     const mine = S.roles.length && e.acts.length && e.acts.length < 3 ? (e.acts.some(a => my.includes(a)) ? '<span class="chip gold">有你的戲</span>' : '<span class="chip">沒有你的戲</span>') : '';
     const kind = { show: '<span class="chip red">正式演出</span>', dress: '<span class="chip red">彩排／總彩</span>' }[e.kind] || '';
-    html += `<div class="card ev${past ? ' past' : ''}${today ? ' today' : ''}"><div class="d"><b>${d.getDate()}</b><span>週${WEEK[d.getDay()]}</span></div>
+    html += `<div class="card ev${past ? ' past' : ''}${today ? ' today' : ''}"><div class="d"><b>${+e.date.slice(8)}</b><span>週${weekday(e.date)}</span></div>
       <div><h3>${esc(e.title)}</h3><div class="chips"><span class="chip">${e.time}</span><span class="chip">${acts}</span>${mine}${kind}${today ? '<span class="chip red">今天</span>' : ''}</div>
       ${e.note ? `<div class="note">${esc(e.note)}</div>` : ''}</div></div>`;
   });
@@ -393,18 +397,28 @@ function viewSchedule() {
     <p class="muted" style="font-size:13px;margin-top:20px">「有／沒有你的戲」是依各場排練的幕次推算，實際通告請以導演組公告為準。</p>`;
 }
 function downloadIcs() {
-  const p = n => String(n).padStart(2, '0');
-  const fmt = d => `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}T${p(d.getHours())}${p(d.getMinutes())}00`;
-  const at = (e, t) => new Date(`${e.date}T${t}:00`);
+  // 用 UTC（結尾 Z）：手機在哪個時區都會換算成正確的當地時間
+  const fmt = d => d.toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
   // 有 parts 的日子每段各一筆；第一段沿用原本的 UID，之前匯入過的人再匯入會更新而不是重複
   const ev = D.schedule.events.flatMap((e, i) => evParts(e).map((pt, j, all) => {
-    const s = at(e, pt.time);
-    const en = j + 1 < all.length ? at(e, all[j + 1].time) : new Date(s.getTime() + (e.kind === 'show' ? 2.5 : 2) * 36e5);
+    const s = at(e.date, pt.time);
+    const en = j + 1 < all.length ? at(e.date, all[j + 1].time) : new Date(s.getTime() + (e.kind === 'show' ? 2.5 : 2) * 36e5);
     const name = pt.label ? `${e.title}｜${pt.label}` : e.title;
     return ['BEGIN:VEVENT', `UID:xmas2026-${i}${j ? '-' + j : ''}@play`, `DTSTAMP:${fmt(new Date())}`, `DTSTART:${fmt(s)}`, `DTEND:${fmt(en)}`,
       `SUMMARY:聖誕劇｜${name}`, `DESCRIPTION:${(e.note || '').replace(/[,;\n]/g, ' ')}`, 'BEGIN:VALARM', 'TRIGGER:-PT60M', 'ACTION:DISPLAY', `DESCRIPTION:一小時後：${name}`, 'END:VALARM', 'END:VEVENT'].join('\r\n');
   }));
-  const blob = new Blob([['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//xmas2026//zh', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n')], { type: 'text/calendar' });
+  // 行事曆格式規定每行最多 75 個位元組，太長要折行（中文一個字 3 個位元組，長備註會超過）
+  const fold = line => {
+    const out = []; let cur = '', n = 0;
+    for (const ch of line) {
+      const b = new TextEncoder().encode(ch).length;
+      if (n + b > (out.length ? 74 : 75)) { out.push(cur); cur = ''; n = 0; }
+      cur += ch; n += b;
+    }
+    return [...out, cur].join('\r\n ');
+  };
+  const body = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//xmas2026//zh', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n');
+  const blob = new Blob([body.split('\r\n').map(fold).join('\r\n') + '\r\n'], { type: 'text/calendar' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'xmas-play-2026.ics'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
