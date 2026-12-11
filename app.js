@@ -789,6 +789,8 @@ function openTour() {
   const tr = $('#tourtrack');
   tr.addEventListener('scroll', () => {
     const i = Math.max(0, Math.min(TOUR.length - 1, Math.round(tr.scrollLeft / (tr.clientWidth || 1))));
+    // 按鈕換頁時已經先切好了；捲動動畫途中經過的頁不要把它切回去
+    if (tr.dataset.to !== undefined) { if (i !== +tr.dataset.to) return; delete tr.dataset.to; }
     if (tr.dataset.i !== String(i)) setTourStep(tr, i);
   }, { passive: true });
   setTourStep(tr, 0);
@@ -811,8 +813,12 @@ function tourAct(a) {
     return;
   }
   const to = Math.max(0, Math.min(TOUR.length - 1, i + (a === 'next' ? 1 : -1)));
-  if (tr.clientWidth && tr.scrollTo) tr.scrollTo({ left: to * tr.clientWidth, behavior: smooth() });
-  else setTourStep(tr, to); // 沒有排版資訊（測試環境）時直接切頁
+  // 先切頁再捲動：連按兩下「下一步」時，第二下才會接著往下一頁，而不是停在原地
+  setTourStep(tr, to);
+  if (tr.clientWidth && tr.scrollTo) {
+    tr.dataset.to = to; clearTimeout(tr._t); tr._t = setTimeout(() => { delete tr.dataset.to; }, 1000);
+    tr.scrollTo({ left: to * tr.clientWidth, behavior: smooth() });
+  }
   if (to === 0) $('[data-tour=next]').focus(); // 「上一步」在第一頁會隱藏，焦點移到「下一步」
 }
 const TIPS = {
