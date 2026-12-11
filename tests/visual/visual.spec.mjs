@@ -26,8 +26,13 @@ for (const [name, hash, extra] of PAGES) {
   test(name, async ({ page }) => {
     await page.clock.setFixedTime(NOW);
     await page.addInitScript(s => localStorage.setItem('xmas-play-v1', s), state(extra));
-    // 「更多」頁會依瀏覽器有沒有發出「可安裝」事件，顯示按鈕或文字；測試固定成文字版，截圖才穩定
-    await page.addInitScript(() => window.addEventListener('beforeinstallprompt', e => e.stopImmediatePropagation(), true));
+    // 截圖要穩定：
+    // - 還沒選角色時，網站會在 0.3 秒後自動跳出選角色視窗（那個視窗另外有一張圖），這裡先當作已經問過
+    // - 「更多」頁會依瀏覽器有沒有發出「可安裝」事件，顯示按鈕或文字；固定成文字版
+    await page.addInitScript(() => {
+      sessionStorage.setItem('asked', '1');
+      window.addEventListener('beforeinstallprompt', e => e.stopImmediatePropagation(), true);
+    });
     await page.goto('/' + hash);
     await page.waitForLoadState('networkidle');
     await page.locator('#nav a').first().waitFor();
