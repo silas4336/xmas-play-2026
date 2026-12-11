@@ -1,0 +1,41 @@
+name: Test
+# 每次推送、每個 PR 都跑測試；不會部署（部署只在 pages.yml，推到 main 才跑）
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    name: 資料、對比、DOM 與無障礙
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+
+  visual:
+    name: 視覺回歸（手機、平板、電腦）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # 有基準圖就比對；還沒有的畫面先拍下來當基準（不算失敗），從 artifact 下載後放進 tests/visual/__screenshots__/
+      - run: npx playwright test --update-snapshots=missing
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-screenshots
+          path: |
+            tests/visual/__screenshots__/
+            test-results/
+          retention-days: 14

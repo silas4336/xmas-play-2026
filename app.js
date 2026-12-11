@@ -131,6 +131,10 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.ad
 const WEEK = '日一二三四五六';
 const actsLabel = acts => (acts.length === 3 ? '全劇' : acts.length ? acts.map(n => `第${'一二三'[n - 1]}幕`).join('、') : '全員讀本');
 const evDate = e => new Date(`${e.date}T${e.time}:00`);
+// 一天有好幾段（集合、演出、兩次總彩）時，schedule.json 用 parts 列出各段時間
+const evParts = e => (e.parts && e.parts.length ? e.parts : [{ time: e.time }]);
+// 最後一段開始 3 小時後才算結束，晚上的總彩、演出當天都還留在「下一次」
+const evEnd = e => new Date(`${e.date}T${evParts(e)[evParts(e).length - 1].time}:00`).getTime() + 3 * 36e5;
 const dayDiff = (a, b) => Math.round((new Date(a.getFullYear(), a.getMonth(), a.getDate()) - new Date(b.getFullYear(), b.getMonth(), b.getDate())) / 864e5);
 function actsOfRoles(f) { // 這些角色有戲的幕
   return [1, 2, 3].filter(n => linesByAct[n].some(l => l.who.some(w => f.includes(w))));
@@ -145,7 +149,7 @@ function myProgress(f) {
 /* ---------- 首頁 ---------- */
 function viewHome() {
   const now = new Date();
-  const next = D.schedule.events.find(e => evDate(e).getTime() + 3 * 36e5 > now.getTime());
+  const next = D.schedule.events.find(e => evEnd(e) > now.getTime());
   const my = actsOfRoles(S.roles);
   let nextHtml = '<p class="muted">所有行程都結束了，辛苦了！</p>';
   if (next) {
@@ -367,7 +371,7 @@ function openRolePicker(first) {
 function viewSchedule() {
   const now = new Date(), my = actsOfRoles(S.roles);
   let lastM = '', html = '';
-  const upcomingIdx = D.schedule.events.findIndex(e => evDate(e).getTime() + 3 * 36e5 > now.getTime());
+  const upcomingIdx = D.schedule.events.findIndex(e => evEnd(e) > now.getTime());
   const pastCount = upcomingIdx < 0 ? D.schedule.events.length : upcomingIdx;
   D.schedule.events.forEach((e, i) => {
     const d = evDate(e), past = i < upcomingIdx || upcomingIdx < 0;
@@ -391,11 +395,15 @@ function viewSchedule() {
 function downloadIcs() {
   const p = n => String(n).padStart(2, '0');
   const fmt = d => `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}T${p(d.getHours())}${p(d.getMinutes())}00`;
-  const ev = D.schedule.events.map((e, i) => {
-    const s = evDate(e), en = new Date(s.getTime() + (e.kind === 'show' ? 2.5 : 2) * 36e5);
-    return ['BEGIN:VEVENT', `UID:xmas2026-${i}@play`, `DTSTAMP:${fmt(new Date())}`, `DTSTART:${fmt(s)}`, `DTEND:${fmt(en)}`,
-      `SUMMARY:聖誕劇｜${e.title}`, `DESCRIPTION:${(e.note || '').replace(/[,;\n]/g, ' ')}`, 'BEGIN:VALARM', 'TRIGGER:-PT60M', 'ACTION:DISPLAY', 'DESCRIPTION:一小時後排練', 'END:VALARM', 'END:VEVENT'].join('\r\n');
-  });
+  const at = (e, t) => new Date(`${e.date}T${t}:00`);
+  // 有 parts 的日子每段各一筆；第一段沿用原本的 UID，之前匯入過的人再匯入會更新而不是重複
+  const ev = D.schedule.events.flatMap((e, i) => evParts(e).map((pt, j, all) => {
+    const s = at(e, pt.time);
+    const en = j + 1 < all.length ? at(e, all[j + 1].time) : new Date(s.getTime() + (e.kind === 'show' ? 2.5 : 2) * 36e5);
+    const name = pt.label ? `${e.title}｜${pt.label}` : e.title;
+    return ['BEGIN:VEVENT', `UID:xmas2026-${i}${j ? '-' + j : ''}@play`, `DTSTAMP:${fmt(new Date())}`, `DTSTART:${fmt(s)}`, `DTEND:${fmt(en)}`,
+      `SUMMARY:聖誕劇｜${name}`, `DESCRIPTION:${(e.note || '').replace(/[,;\n]/g, ' ')}`, 'BEGIN:VALARM', 'TRIGGER:-PT60M', 'ACTION:DISPLAY', `DESCRIPTION:一小時後：${name}`, 'END:VALARM', 'END:VEVENT'].join('\r\n');
+  }));
   const blob = new Blob([['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//xmas2026//zh', 'CALSCALE:GREGORIAN', ...ev, 'END:VCALENDAR'].join('\r\n')], { type: 'text/calendar' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'xmas-play-2026.ics'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);

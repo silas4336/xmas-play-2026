@@ -1,7 +1,7 @@
 // 視覺回歸測試（Playwright）：手機、平板、電腦三種寬度，每頁拍一張和基準圖比對。
-// 需要 devDependency @playwright/test（見 PROGRESS.md 的待同意事項），第一次請在自己電腦跑
-//   npx playwright install chromium && npx playwright test --update-snapshots
-// 產生基準圖，之後 `npx playwright test` 就會比對。基準圖和作業系統字型有關，請固定在同一台電腦或同一個 CI 環境產生。
+// 本機第一次跑：npx playwright install chromium && npm run test:visual:update 產生基準圖，之後 npm run test:visual 就會比對。
+// 基準圖和作業系統字型有關，repo 裡的基準圖是 GitHub Actions（Ubuntu）拍的，只在 CI 比對；
+// 自己電腦要比對請另外產生，不要把 Mac 拍的圖蓋掉 CI 的。
 import { test, expect } from '@playwright/test';
 
 const NOW = new Date('2026-12-11T16:00:00+08:00');

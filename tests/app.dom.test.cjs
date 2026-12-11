@@ -204,9 +204,19 @@ t('行程：匯出的 .ics 每場排練都有，演出排在最後', async () =>
   app.window.HTMLAnchorElement.prototype.click = function () {};
   app.click(app.$('[data-do=ics]'));
   const txt = await blob.text();
-  const n = JSON.parse(H.read('data/schedule.json')).events.length;
+  const evs = JSON.parse(H.read('data/schedule.json')).events;
+  const n = evs.reduce((s, e) => s + (e.parts ? e.parts.length : 1), 0);
   assert.equal((txt.match(/BEGIN:VEVENT/g) || []).length, n);
+  const uids = txt.match(/UID:[^\r\n]+/g);
+  assert.equal(new Set(uids).size, uids.length, 'UID 重複');
   assert.match(txt, /SUMMARY:聖誕劇｜正式演出/);
+  // 12/24 下午集合、晚上 19:30 演出，要分成兩筆，晚上那筆是演出時間
+  assert.match(txt, /DTSTART:20261224T130000\r\nDTEND:20261224T193000\r\nSUMMARY:聖誕劇｜正式演出：矽谷場｜集合服化/);
+  assert.match(txt, /DTSTART:20261224T193000\r\nDTEND:20261224T220000\r\nSUMMARY:聖誕劇｜正式演出：矽谷場｜正式演出/);
+  // 12/22 晚上兩次總彩各一筆
+  assert.match(txt, /DTSTART:20261222T170000\r\nDTEND:20261222T193000\r\nSUMMARY:聖誕劇｜[^\r]*總彩（第一次）/);
+  assert.match(txt, /DTSTART:20261222T193000\r\nDTEND:20261222T213000\r\nSUMMARY:聖誕劇｜[^\r]*總彩（第二次）/);
+  assert.doesNotMatch(txt, /一小時後排練\r\n[\s\S]*?SUMMARY:聖誕劇｜正式演出/);
   assert.ok(txt.startsWith('BEGIN:VCALENDAR') && txt.trim().endsWith('END:VCALENDAR'));
   app.close();
 });
@@ -262,5 +272,16 @@ t('按返回鍵換頁時，開著的選單會收起來，頁面不會被卡住',
   assert.ok(app.$('#overlay').hidden, '換頁後選單還開著');
   assert.equal(app.$('#app').inert, false);
   assert.equal(app.document.activeElement, app.$('#app h1'));
+  app.close();
+});
+
+t('首頁：12/22 晚上還在總彩時，「下一次」仍是 12/22；12/24 演出中仍是 12/24', async () => {
+  for (const [now, want] of [['2026-12-22T18:30:00+08:00', '12/22'], ['2026-12-22T22:00:00+08:00', '12/22'], ['2026-12-22T22:45:00+08:00', '12/23'], ['2026-12-24T20:00:00+08:00', '12/24']]) {
+    const app = await H.loadApp({ hash: '#/', state: { roles: ['xiaobang'] }, now });
+    assert.match(app.$('.next-date').textContent, new RegExp('^' + want), `${now} 應該顯示 ${want}`);
+    app.close();
+  }
+  const app = await H.loadApp({ hash: '#/schedule', state: { roles: ['xiaobang'] }, now: '2026-12-22T18:30:00+08:00' });
+  assert.ok([...app.document.querySelectorAll('.ev:not(.past) h3')].some(h => /總綵排/.test(h.textContent)), '行程頁把正在進行的總彩當成已過');
   app.close();
 });

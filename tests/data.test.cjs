@@ -55,6 +55,16 @@ test('行程：日期時間格式正確、依時間排序、幕次只有 1～3',
     assert.ok(['rehearsal', 'dress', 'show'].includes(e.kind), `${e.title} 類型是 ${e.kind}`);
     for (const n of e.acts) assert.ok([1, 2, 3].includes(n), `${e.title} 幕次 ${n}`);
     assert.equal(typeof e.note, 'string');
+    if (e.parts) { // 一天分好幾段：第一段要等於 time，之後照時間排序，每段都有名稱
+      assert.ok(Array.isArray(e.parts) && e.parts.length >= 2, `${e.title} parts 至少兩段`);
+      assert.equal(e.parts[0].time, e.time, `${e.title} 第一段應該等於 time`);
+      let t0 = '';
+      for (const pt of e.parts) {
+        assert.match(pt.time, /^\d{2}:\d{2}$/, `${e.title} parts 時間`);
+        assert.ok(pt.time > t0, `${e.title} parts 沒有照時間排序`); t0 = pt.time;
+        assert.ok(typeof pt.label === 'string' && pt.label.trim(), `${e.title} parts 缺名稱`);
+      }
+    }
   }
   assert.ok(schedule.events.some(e => e.kind === 'show'), '行程裡沒有正式演出');
   for (const m of schedule.milestones) assert.match(m.date, /^\d{4}-\d{2}-\d{2}$/);

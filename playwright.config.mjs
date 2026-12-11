@@ -1,4 +1,4 @@
-// 視覺回歸測試設定（需要 @playwright/test，見 PROGRESS.md）
+// 視覺回歸測試設定（npm run test:visual；CI 見 .github/workflows/test.yml）
 import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
