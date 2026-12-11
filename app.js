@@ -113,7 +113,7 @@ function render() {
   app.innerHTML = view();
   const tab = ['crew', 'settings', 'print', 'help', 'roles'].includes(route.name) ? 'more' : route.name === 'cards' ? 'home' : route.name;
   $('#nav').innerHTML = '<span class="brand" aria-hidden="true">🎭 聖誕劇劇本</span>' + NAV.map(([k, t, ic, href]) => `<a href="${href}" class="${k === tab ? 'on' : ''}"${k === tab ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[ic]}</svg>${t}</a>`).join('');
-  document.title = `${TITLES[route.name] || TITLES.home}｜2026 聖誕劇劇本`;
+  document.title = `${TITLES[route.name] || TITLES.home}${route.name === 'read' ? `・第${'一二三'[route.act - 1]}幕` : ''}｜2026 聖誕劇劇本`;
   if (route.name === 'read') afterRead();
   else window.scrollTo(0, 0);
   // 換頁：焦點移到新頁面的開頭（螢幕閱讀器會念出新頁面）；同一頁重繪：焦點留在原來的按鈕

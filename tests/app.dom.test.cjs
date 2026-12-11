@@ -87,6 +87,7 @@ t('換頁：標題跟著變、焦點移到新頁面的標題', async () => {
 
 t('劇本頁鍵盤：空白鍵往下一句；焦點在按鈕上時空白鍵交給按鈕', async () => {
   const app = await H.loadApp({ hash: '#/read/1', state: { roles: ['kefan'] }, now: NOW });
+  assert.equal(app.document.title, '劇本・第一幕｜2026 聖誕劇劇本');
   app.key(' ', app.document.body);
   assert.ok(app.$('.line.cursor'), '空白鍵沒有標出目前這句');
   const first = app.$('.line.cursor').dataset.id;
