@@ -14,7 +14,7 @@ Firebase 專案：`multi-35958`（https://console.firebase.google.com/project/mu
 2. **開啟 Email/Password 登入**：Authentication → Sign-in method → 新增供應商 →「電子郵件/密碼」→ 啟用（不用開「電子郵件連結」）。**「匿名」要保持啟用**，填問卷要用。
 3. **建立管理員帳號**：Authentication → Users → 新增使用者，輸入 Email 和一組新的長密碼。建立後複製那一列的「使用者 UID」。
 4. **加入管理員名單**：Firestore Database → 資料 → 開始集合，集合 ID 填 `surveyAdmins`，文件 ID 貼上剛剛的 UID，加一個欄位 `email`（字串，填帳號 Email，方便辨認）。要加第二位管理員就重複 3–4。
-5. **上線新版網頁**：把 `fix/survey-admin-auth` 分支併進 `main` 並推送（GitHub Actions 會自動部署）。部署完先試：
+5. **上線新版網頁**：把 `duet/2026-12-28-xmas-play-2026` 分支（已包含 `fix/survey-admin-auth`）併進 `main` 並推送（GitHub Actions 會自動部署）。部署完先試：
    - 開 `/survey/admin/`，用第 3 步的帳號登入，看得到答題紀錄。
    - 開 `/survey/` 填一筆測試資料，再選前三志願，都要成功。
 6. **發布規則**：Firestore Database → 規則，貼上 repo 裡的 `firestore.rules`（加上第 1 步要保留的區塊）。發布前先在右上「規則遊樂場」測：
