@@ -172,6 +172,7 @@
   const RESULT_KEY = 'mi-result-v1';
 
   let app, auth, db;
+  let authReady = null; // 匿名登入完成後給出 user；資料庫規則用這個 uid 判斷「只能改自己那一筆」
   let currentView = 'form';
   let isSubmitting = false;
   let pendingRef = null; // 送出時先產生文件 ID，重試不會產生重複紀錄
@@ -204,9 +205,10 @@
       auth = getAuth(app);
       db = getFirestore(app);
       onAuthStateChanged(auth, () => {});
-      signInAnonymously(auth).catch(err => {
+      authReady = signInAnonymously(auth).then(cred => cred.user).catch(err => {
         console.error("Firebase Auth Error:", err);
         showError("系統連線或登入失敗，請確認網路後重新整理頁面。");
+        return null;
       });
     } catch (err) {
       console.error("Firebase Init Error:", err);
@@ -477,6 +479,9 @@
     if (btn) { btn.disabled = true; btn.textContent = '儲存中...'; }
     let ok = false;
     try {
+      const user = authReady && await withTimeout(authReady, 15000);
+      if (!user) throw new Error('尚未完成連線，請確認網路後重新整理頁面再送出。');
+      submission.uid = user.uid;
       // 先固定文件 ID：逾時後再送，會覆寫同一筆，不會多出重複紀錄
       if (!pendingRef) pendingRef = doc(collection(db, 'artifacts', appId, 'public', 'data', 'submissions'));
       await withTimeout(setDoc(pendingRef, submission), 15000);
@@ -596,7 +601,10 @@
       m.classList.remove('hidden');
       if (btn) btn.textContent = '更新志願';
     } catch (err) {
-      showError('志願儲存失敗：' + err.message);
+      // 只能改自己那一筆：換了瀏覽器、清過資料，或是系統更新前填的紀錄，資料庫會拒絕
+      showError(err.code === 'permission-denied'
+        ? '志願儲存失敗：這台裝置無法修改這筆紀錄（可能換了瀏覽器或清除過資料）。請把想選的志願告訴主辦人。'
+        : '志願儲存失敗：' + err.message);
       if (btn) btn.textContent = '送出前三志願';
     } finally {
       isSubmitting = false;

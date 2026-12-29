@@ -1,0 +1,57 @@
+rules_version = '2';
+
+// 八大智能問卷（/survey/）的 Firestore 規則。
+// 部署方式與管理員帳號設定見 docs/survey-admin-setup.md。
+// 注意：在 Console 發布規則會「整份取代」舊規則；這個專案若還有別的網站在用，要把它們的 match 區塊一起併進來。
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // 管理員 = 用 Email/Password 登入，且 surveyAdmins/{uid} 有文件（在 Console 手動新增）
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && exists(/databases/$(database)/documents/surveyAdmins/$(request.auth.uid));
+    }
+
+    // 問卷允許出現的欄位（'輔導/誰邀請您來到聚會' 是舊版就有的中文欄位名）
+    function allowedKeys() {
+      return ['name', 'fellowship', 'group', '輔導/誰邀請您來到聚會', 'sex', 'schoolTitle',
+              'contact', 'source', 'faith', 'hopes', 'preferences', 'scores',
+              'timestamp', 'createdAt', 'uid'];
+    }
+
+    function validShape(d) {
+      return d.keys().hasOnly(allowedKeys())
+        && d.uid == request.auth.uid
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 100
+        && d.contact is string && d.contact.size() <= 200
+        && d.scores is map
+        && d.preferences is list && d.preferences.size() <= 3;
+    }
+
+    // 管理員名單：只能讀「自己」那份（後台用來確認權限），網頁不能新增或修改
+    match /surveyAdmins/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    match /artifacts/multi-intelligences-survey-v1/public/data/submissions/{id} {
+      // 個資（姓名、聯絡方式、信仰）只有管理員能讀、能刪
+      allow read, delete: if isAdmin();
+
+      // 填答者（匿名登入）可以新增，文件要標上自己的 uid
+      allow create: if signedIn() && validShape(request.resource.data);
+
+      // 填答者只能改自己那一筆（送出逾時後重送、填前三志願），不能改 uid；管理員不從網頁改資料
+      allow update: if signedIn()
+        && resource.data.get('uid', null) == request.auth.uid
+        && validShape(request.resource.data);
+    }
+
+    // 其他路徑一律拒絕
+  }
+}
